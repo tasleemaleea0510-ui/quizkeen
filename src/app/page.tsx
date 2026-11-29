@@ -16,8 +16,18 @@ import Reveal from "@/components/motion/reveal";
 import Tilt from "@/components/motion/tilt";
 import Spotlight from "@/components/motion/spotlight";
 import { ANSWER_TINTS } from "@/lib/answer-tints";
-import { KEEN_BY_ID, PACK_BY_ID, TOTAL_KEENS, packInSeason, seasonEndsAt } from "@/lib/keens";
+import {
+  KEEN_BY_ID,
+  PACK_BY_ID,
+  RARITY_META,
+  TOTAL_KEENS,
+  keensInPack,
+  packInSeason,
+  rarityOdds,
+  seasonEndsAt,
+} from "@/lib/keens";
 import SeasonCountdown from "@/components/keens/season-countdown";
+import PackArt from "@/components/keens/pack-art";
 import { readBoard } from "@/lib/leaderboard";
 import { levelFor } from "@/lib/levels";
 import { Brain, Flame, TrendingUp, Trophy as TrophyIcon } from "lucide-react";
@@ -367,6 +377,92 @@ export default async function Home() {
           </section>
         )}
 
+        {/* ── The shelf ──────────────────────────────────────────────────── */}
+        <section className="mx-auto w-full max-w-6xl px-4 pt-12 sm:px-6 lg:pt-16">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div className="max-w-2xl">
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                <Sparkles className="h-3.5 w-3.5 text-indigo-300" /> Butiken
+              </span>
+              <h2 className="mt-3 font-display text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+                Paketen på hyllan
+              </h2>
+              <p className="mt-2 max-w-xl text-sm leading-relaxed text-slate-400">
+                Varje paket har sin egen stege av rariteter — från Vanlig hela vägen till Mystisk. Öppna ett, få en
+                Keen, och se vad som ramlar ut.
+              </p>
+            </div>
+            <Link
+              href="/keens/packs"
+              className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2.5 text-sm font-bold text-white transition hover:border-white/25"
+            >
+              Alla paket <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+
+          <div className="mt-6 grid gap-4 lg:grid-cols-2">
+            {[PACK_BY_ID.halloween, PACK_BY_ID.gamer]
+              // A seasonal pack leaves the shelf when its window closes, so the
+              // front page never sells a pack the shop would refuse.
+              .filter((pack) => packInSeason(pack))
+              .map((pack) => {
+              const ladder = rarityOdds(pack.id).filter((o) => o.chance > 0);
+              const members = keensInPack(pack.id).slice(0, 5);
+              const endsAt = pack.seasonal ? seasonEndsAt(pack) : null;
+              return (
+                <Link
+                  key={pack.id}
+                  href="/keens/packs"
+                  className="group relative flex gap-4 overflow-hidden rounded-[26px] border border-white/10 bg-white/[0.04] p-4 backdrop-blur-xl transition hover:-translate-y-1 hover:border-white/25 sm:p-5"
+                >
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute -left-12 -top-12 h-44 w-44 rounded-full blur-3xl"
+                    style={{ background: `hsl(${pack.hue} 90% 55% / 0.16)` }}
+                  />
+                  <PackArt
+                    pack={pack}
+                    variant="hero"
+                    className="relative h-32 w-24 shrink-0 rounded-2xl transition-transform duration-500 group-hover:-rotate-2 sm:h-40 sm:w-32"
+                  />
+                  <div className="relative flex min-w-0 flex-1 flex-col">
+                    <p className="font-display text-xl font-extrabold text-white">{pack.name}</p>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-400">{pack.tagline}</p>
+
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {ladder.map(({ rarity, chance }) => (
+                        <span
+                          key={rarity}
+                          className={`rounded-full border px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider ${RARITY_META[rarity].chip}`}
+                        >
+                          {RARITY_META[rarity].label} {String(chance).replace(".", ",")}%
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="mt-auto flex items-end justify-between gap-2 pt-3">
+                      <span className="flex items-center gap-1">
+                        {members.map((k) => (
+                          <span key={k.id} className="rounded-full bg-slate-950/40 p-0.5">
+                            <KeenAvatar keen={k} size={26} />
+                          </span>
+                        ))}
+                      </span>
+                      {endsAt ? (
+                        <SeasonCountdown endsAt={endsAt} className="text-[11px] font-bold text-orange-200" />
+                      ) : (
+                        <span className="text-[11px] font-bold text-slate-500" data-no-translate>
+                          {pack.price} mynt
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+
         {/* ── Modes ─────────────────────────────────────────────────────── */}
         <section className="mx-auto w-full max-w-6xl px-4 py-16 sm:px-6 lg:py-24">
           <div className="mx-auto max-w-2xl text-center">
@@ -390,36 +486,42 @@ export default async function Home() {
                 <Reveal key={mode.name} delay={i * 80}>
                   <Tilt className="h-full" max={6}>
                     <div
-                      className={`flex h-full flex-col rounded-[26px] border bg-gradient-to-br p-5 backdrop-blur-xl transition-colors ${mode.card} ${mode.edge} ${mode.glow}`}
+                      className={`group relative flex h-full flex-col overflow-hidden rounded-[26px] border bg-gradient-to-br p-5 backdrop-blur-xl transition-colors ${mode.card} ${mode.edge} ${mode.glow}`}
                     >
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <span
-                            className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-wider ${mode.chip}`}
-                          >
-                            {mode.kicker}
-                          </span>
-                          <h3 className="mt-2.5 font-display text-2xl font-extrabold leading-none text-white">
-                            {mode.name}
-                          </h3>
-                        </div>
+                      {/* The mascot sits behind the copy as a watermark — big
+                          enough to read as the mode's face, quiet enough not to
+                          fight the text it sits under. */}
+                      <span
+                        aria-hidden
+                        className={`pointer-events-none absolute -bottom-8 -right-6 rounded-3xl ${mode.halo} opacity-30 blur-[1px] transition-transform duration-500 group-hover:-translate-y-2`}
+                      >
+                        <KeenAvatar keen={mascot} size={148} />
+                      </span>
+                      <span
+                        aria-hidden
+                        className="absolute right-5 top-4 font-mono text-3xl font-black text-white/10"
+                        data-no-translate
+                      >
+                        0{i + 1}
+                      </span>
+
+                      <div className="relative">
                         <span
-                          className={`-mt-1 grid h-16 w-16 shrink-0 place-items-center rounded-2xl border border-white/15 ${mode.halo}`}
+                          className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-wider ${mode.chip}`}
                         >
-                          <KeenAvatar keen={mascot} size={52} />
+                          {mode.kicker}
                         </span>
+                        <h3 className="mt-3 font-display text-[1.65rem] font-extrabold leading-[1.1] text-white">
+                          {mode.name}
+                        </h3>
+                        <p className="mt-2.5 text-sm font-medium leading-relaxed text-slate-300/90">{mode.text}</p>
                       </div>
 
-                      <p className="mt-3 flex-1 text-sm font-medium leading-relaxed text-slate-300">{mode.text}</p>
-
-                      <div className="mt-4 flex items-center justify-between rounded-2xl border border-white/10 bg-slate-950/40 px-3 py-2">
-                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                          Förstaplats
+                      <div className="relative mt-6 flex items-center justify-between rounded-2xl border border-white/10 bg-slate-950/50 px-3.5 py-2.5">
+                        <span className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-[0.14em] text-slate-400">
+                          <Crown className="h-3.5 w-3.5 text-amber-300" /> Förstaplats
                         </span>
-                        <span className="flex items-center gap-1 text-sm font-extrabold text-white">
-                          <Crown className="h-4 w-4 text-amber-300" />
-                          {mode.mint}
-                        </span>
+                        <span className="font-display text-base font-extrabold text-white">{mode.mint}</span>
                       </div>
                     </div>
                   </Tilt>
@@ -432,18 +534,26 @@ export default async function Home() {
         {/* ── How it works ──────────────────────────────────────────────── */}
         <section className="mx-auto w-full max-w-6xl px-4 pb-4 sm:px-6">
           <Reveal>
-            <div className="grid gap-4 rounded-[28px] border border-white/10 bg-white/[0.04] p-6 backdrop-blur-xl sm:grid-cols-3 sm:p-8">
-              {STEPS.map((step, i) => (
-                <div key={step.title} className="flex gap-3.5">
-                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 font-display text-lg font-black text-white shadow-[0_6px_18px_-6px_rgba(99,102,241,0.9)] ring-1 ring-inset ring-white/20">
-                    {i + 1}
-                  </span>
-                  <div>
-                    <p className="font-display text-base font-extrabold text-white">{step.title}</p>
-                    <p className="mt-0.5 text-sm leading-relaxed text-slate-400">{step.text}</p>
+            <div className="relative overflow-hidden rounded-[28px] border border-white/10 bg-white/[0.04] p-6 backdrop-blur-xl sm:p-9">
+              {/* The rail: one line behind the three numbers, so the steps
+                  read as a sequence rather than three cards side by side. */}
+              <span
+                aria-hidden
+                className="absolute left-0 right-0 top-[4.75rem] hidden h-px bg-gradient-to-r from-transparent via-indigo-400/30 to-transparent sm:block"
+              />
+              <div className="grid gap-7 sm:grid-cols-3 sm:gap-6">
+                {STEPS.map((step, i) => (
+                  <div key={step.title} className="relative flex gap-3.5 sm:flex-col sm:items-center sm:gap-3 sm:text-center">
+                    <span className="relative grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 font-display text-xl font-black text-white shadow-[0_10px_26px_-10px_rgba(99,102,241,0.9)] ring-1 ring-inset ring-white/20">
+                      {i + 1}
+                    </span>
+                    <div>
+                      <p className="font-display text-lg font-extrabold text-white">{step.title}</p>
+                      <p className="mt-1 text-sm leading-relaxed text-slate-400">{step.text}</p>
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           </Reveal>
         </section>

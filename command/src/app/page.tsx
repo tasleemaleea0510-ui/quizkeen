@@ -138,49 +138,66 @@ export default function Gate() {
           <span aria-hidden className="cmd-checkers-floor absolute text-indigo-400 opacity-60" />
           <span aria-hidden className="cmd-hero-glow absolute text-indigo-500" />
 
-          <div className="relative">
-            <p className="flex items-center justify-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.28em] text-slate-400">
-              <span className="relative grid h-2 w-2 place-items-center text-indigo-400">
-                <span className="absolute inset-0 animate-cmd-pulse-ring rounded-full border border-current" />
-                <span className="h-1.5 w-1.5 rounded-full bg-current" />
-              </span>
-              QuizKeen
-            </p>
-
-            <h1 className="mt-3 text-4xl font-extrabold tracking-tight text-white sm:text-6xl">
-              COMMAND{" "}
-              <span className="animate-cmd-pan bg-gradient-to-r from-indigo-400 via-violet-400 to-sky-400 bg-[length:200%_auto] bg-clip-text text-transparent">
-                CENTER
-              </span>
-            </h1>
-
-            <p className="mx-auto mt-4 flex max-w-xl items-center justify-center gap-2 text-sm leading-relaxed text-slate-400">
-              <Lock className="h-4 w-4 shrink-0 animate-cmd-breathe text-slate-500" />
-              Endast för betrodda. Alla öppningar loggas.
-            </p>
-
-            <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
-              {CARDS.map((c) => (
-                <span
-                  key={c.kind}
-                  className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-bold ${c.badge}`}
-                >
-                  <c.Icon className="h-3.5 w-3.5" />
-                  {c.title}
+          <div className="relative grid gap-8 text-left lg:grid-cols-[1.4fr_1fr] lg:items-center">
+            <div>
+              <p className="flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.28em] text-slate-400">
+                <span className="relative grid h-2 w-2 place-items-center text-indigo-400">
+                  <span className="absolute inset-0 animate-cmd-pulse-ring rounded-full border border-current" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-current" />
                 </span>
-              ))}
+                QuizKeen · åtkomstkontroll
+              </p>
+
+              <h1 className="mt-4 text-4xl font-extrabold leading-[0.95] tracking-tight text-white sm:text-6xl">
+                COMMAND
+                <br />
+                <span className="animate-cmd-pan bg-gradient-to-r from-indigo-400 via-violet-400 to-sky-400 bg-[length:200%_auto] bg-clip-text text-transparent">
+                  CENTER
+                </span>
+              </h1>
+
+              <p className="mt-4 flex max-w-md items-start gap-2 text-sm leading-relaxed text-slate-400">
+                <Lock className="mt-0.5 h-4 w-4 shrink-0 animate-cmd-breathe text-slate-500" />
+                Tre dörrar, en kod per roll. Allt som öppnas loggas med roll och tid.
+              </p>
             </div>
+
+            {/* The three doors, named before you reach them: pick the role you
+                are instead of trying all three cards. */}
+            <ul className="grid gap-2 sm:grid-cols-3 lg:grid-cols-1">
+              {CARDS.map((c, i) => (
+                <li
+                  key={c.kind}
+                  className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-2.5"
+                >
+                  <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl border ${c.badge}`}>
+                    <c.Icon className="h-4 w-4" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-sm font-extrabold leading-tight text-white">{c.title}</span>
+                    <span className="block truncate text-[11px] text-slate-500">{c.tag}</span>
+                  </span>
+                  <span
+                    aria-hidden
+                    className="ml-auto font-mono text-[10px] font-bold text-slate-600"
+                    data-no-translate
+                  >
+                    0{i + 1}
+                  </span>
+                </li>
+              ))}
+            </ul>
           </div>
         </header>
 
         {/* ── How the door works ───────────────────────────────────────── */}
-        <ol className="mt-5 grid gap-2 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500 sm:grid-cols-3">
-          {["1 · Välj din roll", "2 · Skriv åttasiffrig kod", "3 · Panelen öppnas"].map((step) => (
-            <li
-              key={step}
-              className="cmd-panel flex items-center justify-center gap-2 px-3 py-2.5 text-center"
-            >
-              {step}
+        <ol className="mt-5 grid gap-2 sm:grid-cols-3">
+          {["Välj din roll", "Skriv åttasiffrig kod", "Panelen öppnas"].map((step, i) => (
+            <li key={step} className="cmd-panel flex items-center gap-3 px-4 py-3">
+              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-white/[0.06] font-mono text-[11px] font-black text-slate-300">
+                {i + 1}
+              </span>
+              <span className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-slate-400">{step}</span>
             </li>
           ))}
         </ol>
@@ -281,6 +298,22 @@ export default function Gate() {
                             wrong ? "animate-cmd-shake border-red-500/70" : "border-white/10"
                           } ${c.input}`}
                         />
+                        {/* How many digits are in: the field is masked, so the
+                            only feedback is this row of ticks. */}
+                        <span aria-hidden className="mt-2.5 flex justify-center gap-1.5">
+                          {Array.from({ length: 8 }).map((_, d) => (
+                            <span
+                              key={d}
+                              className={`h-1 w-4 rounded-full transition-colors ${
+                                d < codes[c.kind].length
+                                  ? done
+                                    ? "bg-emerald-400"
+                                    : "bg-white/60"
+                                  : "bg-white/10"
+                              }`}
+                            />
+                          ))}
+                        </span>
                       </label>
 
                       <p aria-live="polite" className="mt-2 min-h-[1.25rem] text-sm font-bold text-red-400">
