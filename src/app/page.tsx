@@ -181,29 +181,50 @@ export default async function Home() {
               </Link>
             </div>
 
-            <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3 text-sm font-semibold text-slate-400">
-              <span className="flex items-center gap-2">
-                <span className="flex -space-x-2">
-                  {collection.slice(0, 4).map((k) => (
-                    <span
-                      key={k.id}
-                      className="grid h-8 w-8 place-items-center rounded-full border border-white/15 bg-slate-900"
-                    >
-                      <KeenAvatar keen={k} size={24} />
-                    </span>
-                  ))}
-                </span>
-                {TOTAL_KEENS} Keens att samla
-              </span>
-              <span className="flex items-center gap-1.5">
-                <Trophy className="h-4 w-4 text-amber-300" />
-                Mint varje match
-              </span>
-              <span className="flex items-center gap-1.5">
-                <Users className="h-4 w-4 text-violet-300" />
-                Upp till 50 spelare
-              </span>
-            </div>
+            {/* Three facts, laid out as counters rather than a sentence: the
+                numbers are the pitch, so they get the room. */}
+            <dl className="mt-9 grid max-w-xl grid-cols-3 gap-2.5">
+              <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-3 backdrop-blur">
+                <dt className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-slate-500">
+                  Keens
+                </dt>
+                <dd className="mt-1 flex items-center gap-2">
+                  <span className="flex -space-x-2">
+                    {collection.slice(0, 2).map((k) => (
+                      <span
+                        key={k.id}
+                        className="grid h-7 w-7 place-items-center rounded-full border border-white/15 bg-slate-900"
+                      >
+                        <KeenAvatar keen={k} size={20} />
+                      </span>
+                    ))}
+                  </span>
+                  <span className="font-display text-lg font-extrabold text-white" data-no-translate>
+                    {TOTAL_KEENS}
+                  </span>
+                </dd>
+              </div>
+              <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-3 backdrop-blur">
+                <dt className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-slate-500">
+                  Spelare / rum
+                </dt>
+                <dd className="mt-1 flex items-baseline gap-1.5">
+                  <Users className="h-4 w-4 self-center text-violet-300" />
+                  <span className="font-display text-lg font-extrabold text-white" data-no-translate>
+                    50
+                  </span>
+                </dd>
+              </div>
+              <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-3 backdrop-blur">
+                <dt className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-slate-500">
+                  Pris
+                </dt>
+                <dd className="mt-1 flex items-baseline gap-1.5">
+                  <Trophy className="h-4 w-4 self-center text-amber-300" />
+                  <span className="font-display text-lg font-extrabold text-white">Gratis</span>
+                </dd>
+              </div>
+            </dl>
           </div>
 
           {/* The game, as it actually looks on the projector. */}

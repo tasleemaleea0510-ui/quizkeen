@@ -173,6 +173,18 @@ export default function Gate() {
           </div>
         </header>
 
+        {/* ── How the door works ───────────────────────────────────────── */}
+        <ol className="mt-5 grid gap-2 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500 sm:grid-cols-3">
+          {["1 · Välj din roll", "2 · Skriv åttasiffrig kod", "3 · Panelen öppnas"].map((step) => (
+            <li
+              key={step}
+              className="cmd-panel flex items-center justify-center gap-2 px-3 py-2.5 text-center"
+            >
+              {step}
+            </li>
+          ))}
+        </ol>
+
         {/* ── Saved session ────────────────────────────────────────────── */}
         {saved?.role && (
           <div className="cmd-panel mt-5 flex animate-cmd-slide-down flex-wrap items-center justify-between gap-4 p-4 sm:px-5">
@@ -216,6 +228,13 @@ export default function Gate() {
                         done ? "text-emerald-500" : c.tint
                       }`}
                     />
+                    {/* The card's number, so the three doors read as a set. */}
+                    <span
+                      aria-hidden
+                      className="pointer-events-none absolute right-4 top-16 font-mono text-4xl font-black text-white/[0.05]"
+                    >
+                      0{index + 1}
+                    </span>
 
                     <div className="relative flex items-start justify-between gap-3">
                       <div
