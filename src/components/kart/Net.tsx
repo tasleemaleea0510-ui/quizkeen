@@ -1,0 +1,147 @@
+import { useEffect, useRef } from "react";
+import { useFrame } from "@react-three/fiber";
+import { raceSupabase } from "./net-client";
+import {
+  FX, addShot, applyHit, applyZap, beginCountdown, game, hostId, isHost, playerId, pushFeed, nameOf,
+  type RemoteState,
+} from "./store";
+
+/** Fewer updates per second when the room is big, so 50+ racers stay smooth. */
+function tickFor(players: number) {
+  if (players <= 10) return 1 / 10;
+  if (players <= 25) return 1 / 7;
+  return 1 / 5;
+}
+
+export function localFx(now = performance.now()) {
+  let f = 0;
+  if (game.spinUntil > now) f |= FX.spin;
+  if (game.starUntil > now) f |= FX.star;
+  if (game.rocketUntil > now) f |= FX.rocket;
+  if (game.shieldUntil > now) f |= FX.shield;
+  if (game.zapUntil > now) f |= FX.zap;
+  if (game.boost > 0) f |= FX.boost;
+  if (game.ghostUntil > now) f |= FX.ghost;
+  return f;
+}
+
+/** Owns the single realtime channel for the room. Mount once inside the Canvas. */
+export function Net({
+  room,
+  localRef,
+}: {
+  room: string;
+  localRef: React.MutableRefObject<{ x: number; y: number; z: number; ry: number }>;
+}) {
+  const acc = useRef(0);
+  const botAcc = useRef(0);
+  const last = useRef({ x: 0, z: 0, ry: 0, p: 0, f: 0, fx: 0, at: -10 });
+
+  useEffect(() => {
+    const supabase = raceSupabase();
+    const channel = supabase.channel(`keenrace:${room}`, {
+      config: { broadcast: { self: false }, presence: { key: playerId } },
+    });
+    const put = (s: RemoteState) => {
+      if (s.id === playerId) return;
+      game.remotes.set(s.id, { ...s, at: performance.now() });
+    };
+    channel
+      .on("broadcast", { event: "state" }, ({ payload }) => {
+        const s = payload as RemoteState;
+        if (!game.roster.some((r) => r.id === s.id)) return;
+        put({ ...s, owner: s.id });
+      })
+      .on("broadcast", { event: "bots" }, ({ payload }) => {
+        const { by, list } = payload as { by: string; list: RemoteState[] };
+        if (by !== hostId() || isHost()) return;
+        for (const b of list) put({ ...b, bot: true, owner: by });
+      })
+      .on("broadcast", { event: "start" }, ({ payload }) => {
+        const p = payload as { by: string; bots?: number };
+        if (p.by !== hostId()) return;
+        beginCountdown(p.bots ?? 0);
+      })
+      .on("broadcast", { event: "hit" }, ({ payload }) => {
+        const p = payload as { target: string; kind: string; by: string };
+        applyHit(p.target, p.kind, p.by);
+      })
+      .on("broadcast", { event: "shot" }, ({ payload }) => {
+        const p = payload as { id: string; by: string; target: string; kind: "red" | "blue"; fx: number; fz: number };
+        addShot(p);
+        if (p.kind === "blue") pushFeed(`💙 ${nameOf(p.by)} fired a Sky Shell at ${nameOf(p.target)}!`);
+      })
+      .on("broadcast", { event: "zap" }, ({ payload }) => applyZap((payload as { by: string }).by))
+      .on("broadcast", { event: "drop" }, ({ payload }) => {
+        const h = payload as { id: string; x: number; z: number; by: string };
+        game.hazards.set(h.id, { ...h, at: performance.now() });
+      })
+      .on("broadcast", { event: "clear" }, ({ payload }) => {
+        game.hazards.delete((payload as { id: string }).id);
+      })
+      .on("presence", { event: "sync" }, () => {
+        const st = channel.presenceState<{ name: string; kart: string; color: string; joined: number }>();
+        game.roster = Object.entries(st)
+          .filter(([id]) => id !== playerId)
+          .map(([id, metas]) => ({
+            id,
+            name: metas[0]?.name ?? "Racer",
+            kart: metas[0]?.kart ?? "oobi",
+            color: metas[0]?.color ?? "#ff3b3b",
+            joined: metas[0]?.joined ?? 0,
+          }));
+        for (const [id, r] of Array.from(game.remotes.entries()))
+          if (!game.roster.some((x) => x.id === r.owner)) game.remotes.delete(id);
+      })
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED")
+          channel.track({ name: game.name, kart: game.kart, color: game.color, joined: game.joined });
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") console.warn("[net] channel:", status);
+      });
+
+    game.send = (event, payload) => {
+      channel.send({ type: "broadcast", event, payload });
+    };
+    return () => {
+      game.send = () => {};
+      game.roster = [];
+      game.remotes.clear();
+      supabase.removeChannel(channel);
+    };
+  }, [room]);
+
+  useFrame(({ clock }, raw) => {
+    const dt = Math.min(raw, 0.05);
+    if (document.hidden) return;
+    const tick = tickFor(game.roster.length + 1);
+    acc.current += dt;
+    botAcc.current += dt;
+
+    if (game.bots.size && botAcc.current >= Math.max(tick, 1 / 6) && isHost()) {
+      botAcc.current = 0;
+      const q = (n: number) => Math.round(n * 100) / 100;
+      const now = performance.now();
+      const list = Array.from(game.bots.values()).map((b) => ({
+        id: b.id, name: b.name, kart: b.kart, color: b.color, x: q(b.x), y: 0, z: q(b.z), ry: q(b.ry),
+        p: q(b.progress), f: b.finish,
+        fx: (b.spinUntil > now ? FX.spin : 0) | (b.zapUntil > now ? FX.zap : 0) | (b.boostUntil > now ? FX.boost : 0),
+      }));
+      game.send("bots", { by: playerId, list });
+    }
+
+    if (acc.current < tick) return;
+    acc.current = 0;
+    const s = localRef.current;
+    const q = (n: number) => Math.round(n * 100) / 100;
+    const x = q(s.x), z = q(s.z), ry = q(s.ry), p = q(game.progress), f = game.finishTime, fx = localFx();
+    const l = last.current;
+    const moved = Math.abs(x - l.x) + Math.abs(z - l.z) + Math.abs(ry - l.ry) > 0.01 || p !== l.p || f !== l.f || fx !== l.fx;
+    if (!moved && clock.elapsedTime - l.at < 1) return;
+    last.current = { x, z, ry, p, f, fx, at: clock.elapsedTime };
+    game.send("state", {
+      id: playerId, name: game.name, kart: game.kart, color: game.color, x, y: q(s.y), z, ry, p, f, fx,
+    });
+  });
+
+  return null;
+}

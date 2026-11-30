@@ -1,0 +1,334 @@
+/*
+ * Keen Kart — the race's own paint.
+ *
+ * The engine came from a standalone game with its own theme tokens. Everything
+ * here is scoped to `.kart-root` and defines its own tokens, so the race keeps
+ * its arcade look without touching the app's palette or leaking `.panel` and
+ * `.hud-*` into a quiz screen.
+ */
+
+.kart-root {
+  --kart-ink: #070b18;
+  --kart-paper: #ffffff;
+  --kart-card: #101733;
+  --kart-primary: #6366f1;
+  --kart-gold: #fbbf24;
+  --kart-sky: #7dd3fc;
+  --kart-hud: rgba(9, 14, 32, 0.78);
+  --kart-secondary: #fde68a;
+  font-family: var(--font-sans), system-ui, sans-serif;
+  color: var(--kart-paper);
+}
+
+/* ── Buttons ─────────────────────────────────────────────────────────── */
+.kart-root .btn-race {
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  background: linear-gradient(180deg, #818cf8, #4f46e5 55%, #4338ca);
+  box-shadow: 0 6px 0 rgba(15, 23, 42, 0.9), 0 18px 34px -18px rgba(99, 102, 241, 0.9);
+  font-weight: 800;
+  transition: transform 0.1s ease, box-shadow 0.1s ease, filter 0.2s ease;
+}
+.kart-root .btn-race:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.06);
+  box-shadow: 0 8px 0 rgba(15, 23, 42, 0.9), 0 22px 40px -18px rgba(99, 102, 241, 1);
+}
+.kart-root .btn-race:active {
+  transform: translateY(3px);
+  box-shadow: 0 2px 0 rgba(15, 23, 42, 0.9);
+}
+
+/* ── HUD ─────────────────────────────────────────────────────────────── */
+.kart-root .hud-chip {
+  background: var(--kart-hud);
+  color: var(--kart-paper);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 1rem;
+  padding: 0.5rem 0.9rem;
+  backdrop-filter: blur(8px);
+}
+.kart-root .hud-room {
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+.kart-root .hud-room:hover {
+  border-color: rgba(255, 255, 255, 0.4);
+  background: rgba(30, 41, 79, 0.9);
+}
+.kart-root .hud-label {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  opacity: 0.85;
+  font-weight: 700;
+}
+.kart-root .hud-big {
+  font-family: var(--font-display), var(--font-sans), system-ui, sans-serif;
+  font-size: 2rem;
+  line-height: 1;
+  font-weight: 800;
+}
+.kart-root .hud-small {
+  font-size: 1rem;
+  opacity: 0.7;
+}
+.kart-root .hud-place {
+  font-family: var(--font-display), var(--font-sans), system-ui, sans-serif;
+  font-size: 2.8rem;
+  line-height: 1;
+  font-weight: 800;
+  color: var(--kart-gold);
+  text-shadow: 0 3px 0 var(--kart-ink);
+}
+.kart-root .hud-speed {
+  font-family: var(--font-display), var(--font-sans), system-ui, sans-serif;
+  font-size: 3rem;
+  line-height: 1;
+  font-weight: 800;
+  color: var(--kart-paper);
+  text-shadow: 0 3px 0 var(--kart-ink);
+}
+.kart-root .hud-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  min-width: 9rem;
+  background: var(--kart-hud);
+  color: var(--kart-paper);
+  border-radius: 0.6rem;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  backdrop-filter: blur(6px);
+}
+.kart-root .hud-row-me {
+  background: var(--kart-primary);
+}
+.kart-root .item-slot {
+  width: 4rem;
+  height: 4rem;
+  border-radius: 1rem;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  background: var(--kart-hud);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2rem;
+}
+.kart-root .item-slot-full {
+  animation: kart-wobble 0.8s ease-in-out infinite;
+  border-color: var(--kart-gold);
+}
+.kart-root .item-slot-legend {
+  box-shadow: 0 0 0 4px var(--kart-gold), 0 0 24px var(--kart-gold);
+}
+.kart-root .feed-pill {
+  background: var(--kart-hud);
+  color: var(--kart-paper);
+  border-radius: 999px;
+  padding: 0.25rem 0.9rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+  animation: kart-pop 0.3s ease-out;
+  backdrop-filter: blur(6px);
+}
+.kart-root .drift-pill {
+  display: inline-block;
+  margin-top: 0.35rem;
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 800;
+  color: #0b1020;
+  background: #7dd3fc;
+}
+.kart-root .drift-2 {
+  background: var(--kart-gold);
+  animation: kart-wobble 0.4s infinite;
+}
+.kart-root .countdown {
+  font-family: var(--font-display), var(--font-sans), system-ui, sans-serif;
+  font-size: 9rem;
+  font-weight: 900;
+  color: var(--kart-gold);
+  -webkit-text-stroke: 4px var(--kart-ink);
+  animation: kart-count 0.9s ease-out both;
+}
+.kart-root .countdown-go {
+  color: #4ade80;
+}
+.kart-root .panel {
+  background: rgba(16, 23, 51, 0.92);
+  color: var(--kart-paper);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 1.4rem;
+  padding: 1.25rem;
+  box-shadow: 0 22px 50px -28px rgba(0, 0, 0, 0.95);
+  backdrop-filter: blur(14px);
+  animation: kart-pop 0.4s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+.kart-root .panel-title {
+  font-family: var(--font-display), var(--font-sans), system-ui, sans-serif;
+  font-size: 1.3rem;
+  font-weight: 800;
+}
+.kart-root .player-pill {
+  background: rgba(99, 102, 241, 0.22);
+  color: #e0e7ff;
+  border: 1px solid rgba(129, 140, 248, 0.4);
+  border-radius: 999px;
+  padding: 0.1rem 0.7rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.kart-root .kart-tag {
+  background: var(--kart-hud);
+  color: var(--kart-paper);
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.kart-root .touch-btn {
+  width: 4rem;
+  height: 4rem;
+  border-radius: 999px;
+  background: var(--kart-hud);
+  color: var(--kart-paper);
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  font-size: 1rem;
+  font-weight: 800;
+  touch-action: none;
+  backdrop-filter: blur(6px);
+}
+.kart-root .touch-btn:active {
+  background: var(--kart-primary);
+}
+.kart-root .touch-small {
+  width: 3.4rem;
+  height: 3.4rem;
+  font-size: 0.7rem;
+}
+.kart-root .touch-gas {
+  background: var(--kart-primary);
+  width: 4.6rem;
+  height: 4.6rem;
+}
+
+/* ── The lobby's pickers ─────────────────────────────────────────────── */
+.kart-pick,
+.map-pick,
+.color-dot {
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.kart-pick:hover,
+.map-pick:hover {
+  transform: translateY(-2px);
+}
+.kart-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.55rem 0.25rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 0.9rem;
+  background: rgba(255, 255, 255, 0.04);
+}
+.kart-pick-on {
+  border-color: rgba(255, 255, 255, 0.75);
+  background: rgba(99, 102, 241, 0.22);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.18);
+}
+.kart-swatch {
+  width: 1.8rem;
+  height: 1.8rem;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.75);
+}
+.kart-swatch-1 {
+  background: #3b82f6;
+}
+.kart-swatch-2 {
+  background: #ef4444;
+}
+.kart-swatch-3 {
+  background: #22c55e;
+}
+.kart-swatch-4 {
+  background: #ec4899;
+}
+.kart-swatch-5 {
+  background: #eab308;
+}
+.map-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1rem;
+  padding: 0.5rem 0.2rem;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 0.8rem;
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 0.65rem;
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: center;
+  color: #cbd5e1;
+}
+.map-pick:hover {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.3);
+}
+.map-pick-on {
+  border-color: rgba(129, 140, 248, 0.8);
+  background: rgba(99, 102, 241, 0.2);
+  color: #fff;
+}
+.color-dot {
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  outline: 2px solid transparent;
+}
+.color-dot-on {
+  outline-color: #fff;
+}
+
+@keyframes kart-pop {
+  from {
+    transform: scale(0.92);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+@keyframes kart-count {
+  0% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+  25% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.85);
+    opacity: 0.2;
+  }
+}
+@keyframes kart-wobble {
+  0%,
+  100% {
+    transform: rotate(-4deg) scale(1);
+  }
+  50% {
+    transform: rotate(4deg) scale(1.06);
+  }
+}

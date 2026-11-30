@@ -4,6 +4,7 @@ import {
   Crown,
   Gamepad2,
   Layers,
+  Flag,
   Play,
   Sparkles,
   Swords,
@@ -529,6 +530,44 @@ export default async function Home() {
               );
             })}
           </div>
+        </section>
+
+        {/* ── Keen Kart ───────────────────────────────────────────────── */}
+        <section className="mx-auto w-full max-w-6xl px-4 pb-2 sm:px-6">
+          <Reveal>
+            <Link
+              href="/kart"
+              className="group relative flex flex-col overflow-hidden rounded-[28px] border border-sky-400/25 bg-gradient-to-br from-sky-500/15 via-indigo-600/10 to-fuchsia-500/10 backdrop-blur-xl sm:flex-row sm:items-stretch"
+            >
+              <div className="relative flex-1 p-6 sm:p-8">
+                <span className="inline-flex items-center gap-2 rounded-full border border-sky-400/30 bg-sky-500/15 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-sky-200">
+                  <Flag className="h-3.5 w-3.5" /> Ny gamemode
+                </span>
+                <h2 className="mt-3 font-display text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+                  Keen <span className="text-gradient">Kart</span>
+                </h2>
+                <p className="mt-2 max-w-lg text-sm leading-relaxed text-slate-300">
+                  Elva 3D-banor, fem karts, drift, boostplattor och items — kör live med upp till 80 spelare i samma
+                  rum, eller träna mot botar först. Samma koder, samma klass, men gasen i botten.
+                </p>
+                <span className="mt-5 inline-flex items-center gap-2 rounded-2xl bg-gradient-to-b from-sky-500 to-indigo-600 px-5 py-3 text-sm font-extrabold text-white shadow-[0_10px_26px_-12px_rgba(56,189,248,0.9)] ring-1 ring-inset ring-white/20 transition group-hover:-translate-y-0.5">
+                  Kör Keen Kart <ArrowRight className="h-4 w-4" />
+                </span>
+              </div>
+              <div className="relative h-44 w-full overflow-hidden sm:h-auto sm:w-72 lg:w-80">
+                {/* eslint-disable-next-line @next/next/no-img-element -- local hero art */}
+                <img
+                  src="/kart/hero.jpg"
+                  alt=""
+                  className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
+                />
+                <span
+                  aria-hidden
+                  className="absolute inset-0 bg-gradient-to-r from-slate-950/80 via-slate-950/20 to-transparent sm:bg-gradient-to-r"
+                />
+              </div>
+            </Link>
+          </Reveal>
         </section>
 
         {/* ── How it works ──────────────────────────────────────────────── */}

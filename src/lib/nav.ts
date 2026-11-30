@@ -8,6 +8,7 @@ import {
   School,
   BarChart3,
   Gamepad2,
+  Flag,
   ListChecks,
   PlusCircle,
   Sparkles,
@@ -87,6 +88,7 @@ export const NAV_ITEMS: NavEntry[] = [
 
   // ── Spela ──────────────────────────────────────────────────────────────
   { href: "/play", label: "Gå med i spel", short: "Spela", hint: "Ange en PIN-kod", icon: Gamepad2, group: "spela", keywords: "pin lobby join spel" },
+  { href: "/kart", label: "Keen Kart", short: "Kart", hint: "3D-kart mot klassen", icon: Flag, group: "spela", keywords: "kart race racing bil kör gamemode" },
   { href: "/dashboard/quizzes", label: "Mina quizar", hint: "Allt du har byggt", icon: ListChecks, group: "spela", keywords: "quiz lista egna" },
   { href: "/dashboard/quizzes/new", label: "Ny quiz", hint: "Bygg en på några minuter", icon: PlusCircle, group: "spela", keywords: "skapa ny quiz bygg" },
 
