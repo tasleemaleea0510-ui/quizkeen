@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { createRoot, extend } from "@react-three/fiber";
 import { Environment, Lightformer, Sky } from "@react-three/drei";
 import * as THREE from "three";
@@ -57,11 +58,20 @@ function Scene({ room, localRef }: { room: string; localRef: React.MutableRefObj
 /**
  * The race screen.
  *
- * `<Canvas>` from R3F never attached its scene inside this app: its internal
- * `useMeasure` reported a zero-size container, so the renderer was never
- * configured (the canvas stayed 300×150 and no HUD appeared). Building the root
- * by hand with `createRoot` removes that measurement step — the wrapper is
- * measured here, passed in as an explicit size, and kept in sync with a
+ * It lives in a portal on `<body>`, not in the page flow. The app's page
+ * transition wrapper carries a transform, which turns any `fixed` descendant
+ * into a box pinned to the wrapper — the race was a 100dvh page starting below
+ * the 65 px header, so its bottom strip (speed readout, touch buttons) hung off
+ * the viewport, and entering from a scrolled lobby cut off the top chips. A
+ * portal out of the transformed ancestor is the structural fix: the race owns
+ * the viewport, the header/footer/chat are not in it, and the body cannot scroll
+ * underneath.
+ *
+ * Inside the portal, `<Canvas>` from R3F still never attaches its scene in this
+ * app: its internal `useMeasure` reported a zero-size container, so the renderer
+ * was never configured (the canvas stayed 300×150 and no HUD appeared). Building
+ * the root by hand with `createRoot` removes that measurement step — the wrapper
+ * is measured here, passed in as an explicit size, and kept in sync with a
  * ResizeObserver, which is all the Canvas wrapper did for us anyway.
  */
 export function Game({ room }: { room: string }) {
@@ -69,6 +79,10 @@ export function Game({ room }: { room: string }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const cameraRef = useRef<THREE.Camera | null>(null);
   const [ready, setReady] = useState(false);
+  // The race is client-only (`ssr: false` in KartApp), so body exists here.
+  const [hostEl] = useState<HTMLElement | null>(() =>
+    typeof document === "undefined" ? null : document.body
+  );
   // Load this room's map before any 3D child reads the track.
   const [m] = useState(() => {
     const def = mapFromCode(room);
@@ -76,6 +90,16 @@ export function Game({ room }: { room: string }) {
     return def;
   });
   const th = m.theme;
+
+  // Keep the page underneath still; the race is the screen while it is open.
+  useEffect(() => {
+    if (!hostEl) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [hostEl]);
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -155,10 +179,12 @@ export function Game({ room }: { room: string }) {
     };
   }, [room, th.exposure]);
 
-  return (
-    <div className="kart-root relative z-40 h-[100dvh] w-full overflow-hidden" style={{ background: "#0b1020" }}>
+  if (!hostEl) return null;
+  return createPortal(
+    <div className="kart-root fixed inset-0 z-[100] overflow-hidden" style={{ background: "#0b1020" }}>
       <div ref={wrapRef} className="absolute inset-0" />
-      {ready && <Hud room={room} mapName={`${m.emoji} ${m.name}`} />}
-    </div>
+      {ready && <Hud room={room} mapName={`${m.emoji} ${m.name}`} mapId={m.id} />}
+    </div>,
+    hostEl
   );
 }

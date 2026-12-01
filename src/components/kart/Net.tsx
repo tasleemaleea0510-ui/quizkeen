@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { raceSupabase } from "./net-client";
 import {
-  FX, addShot, applyHit, applyZap, beginCountdown, game, hostId, isHost, playerId, pushFeed, nameOf,
+  FX, addShot, applyHit, applyZap, beginCountdown, game, hostId, isHost, joinRace, playerId, pushFeed, nameOf,
   type RemoteState,
 } from "./store";
 
@@ -62,6 +62,28 @@ export function Net({
         if (p.by !== hostId()) return;
         beginCountdown(p.bots ?? 0);
       })
+      // A racer who was not here for `start` asks what is going on, and the host
+      // answers with the phase and how far the race has run.
+      .on("broadcast", { event: "hello" }, ({ payload }) => {
+        const { by } = payload as { by: string };
+        if (!isHost() || game.phase === "grid") return;
+        game.send("sync", {
+          by: playerId,
+          to: by,
+          phase: game.phase,
+          bots: game.botCount,
+          elapsed: performance.now() - game.raceStart,
+        });
+      })
+      .on("broadcast", { event: "sync" }, ({ payload }) => {
+        const p = payload as { by: string; to: string; phase: string; bots: number; elapsed: number };
+        // The reply can land before presence has reached us, so the sender is
+        // trusted as the host here (only a host sends a sync) — otherwise a
+        // latecomer would ignore the one message that gets them into the race.
+        if (p.to !== playerId || p.by === playerId || game.phase !== "grid") return;
+        if (p.phase === "racing" || p.phase === "finished") joinRace(p.elapsed, p.bots);
+        else beginCountdown(p.bots);
+      })
       .on("broadcast", { event: "hit" }, ({ payload }) => {
         const p = payload as { target: string; kind: string; by: string };
         applyHit(p.target, p.kind, p.by);
@@ -69,7 +91,7 @@ export function Net({
       .on("broadcast", { event: "shot" }, ({ payload }) => {
         const p = payload as { id: string; by: string; target: string; kind: "red" | "blue"; fx: number; fz: number };
         addShot(p);
-        if (p.kind === "blue") pushFeed(`💙 ${nameOf(p.by)} fired a Sky Shell at ${nameOf(p.target)}!`);
+        if (p.kind === "blue") pushFeed(`💙 ${nameOf(p.by)} sköt ett Himmelsskal på ${nameOf(p.target)}!`);
       })
       .on("broadcast", { event: "zap" }, ({ payload }) => applyZap((payload as { by: string }).by))
       .on("broadcast", { event: "drop" }, ({ payload }) => {
@@ -94,8 +116,11 @@ export function Net({
           if (!game.roster.some((x) => x.id === r.owner)) game.remotes.delete(id);
       })
       .subscribe((status) => {
-        if (status === "SUBSCRIBED")
+        if (status === "SUBSCRIBED") {
           channel.track({ name: game.name, kart: game.kart, color: game.color, joined: game.joined });
+          // Ask whoever is hosting whether a race is already running.
+          channel.send({ type: "broadcast", event: "hello", payload: { by: playerId } });
+        }
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") console.warn("[net] channel:", status);
       });
 

@@ -34,6 +34,7 @@ import {
   BookOpen,
   Coins,
   Crosshair,
+  Flag,
   Flame,
   Gift,
   ScrollText,
@@ -230,7 +231,7 @@ export default function ManualPage() {
     <div data-qk-i18n className="mx-auto max-w-5xl px-4 py-10">
       <PageHeader
         accent="amber"
-        eyebrow={L("Spelmanual · 4 lägen", "Game manual · 4 modes")}
+        eyebrow={L("Spelmanual · 5 lägen", "Game manual · 5 modes")}
         icon={ScrollText}
         title={
           <>
@@ -239,8 +240,8 @@ export default function ManualPage() {
           </>
         }
         lead={L(
-          "Fyra sätt att spela, exakta kistodds, alla försvar och hela Mint-trappan. Sidan läser samma regelfil som spelet, så siffrorna kan inte glida isär.",
-          "Four ways to play, exact chest odds, every defense and the whole Mint ladder. This page reads the same rules file as the game, so the numbers cannot drift."
+          "Fyra quizlägen plus ett race: exakta kistodds, alla försvar och hela Mint-trappan. Sidan läser samma regelfil som spelet, så siffrorna kan inte glida isär.",
+          "Four quiz modes plus a race: exact chest odds, every defense and the whole Mint ladder. This page reads the same rules file as the game, so the numbers cannot drift."
         )}
         chips={
           <>
@@ -388,10 +389,21 @@ export default function ManualPage() {
               "Every raid costs crew and a small gold ante, and can fail. You pick the dice: bolder pays more on average."
             ),
           },
+          {
+            id: "kart",
+            name: "Keen Kart",
+            icon: Flag,
+            tone: "border-sky-400/30 bg-sky-500/10 text-sky-300",
+            href: "/kart",
+            body: L(
+              "Ett race i stället för en quiz: elva banor, tre varv, items och datorförare. Värden skapar ett rum, delar koden och klassen kör. Ingen quizfråga behövs.",
+              "A race instead of a quiz: eleven tracks, three laps, items and computer racers. The host creates a room, shares the code, and the class drives. No quiz questions involved."
+            ),
+          },
         ].map((card) => (
           <a
             key={card.id}
-            href={`#${card.id}`}
+            href={"href" in card ? card.href : `#${card.id}`}
             className="surface card-hover flex items-start gap-3 p-4"
           >
             <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl border ${card.tone}`}>

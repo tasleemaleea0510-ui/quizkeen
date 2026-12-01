@@ -14,18 +14,18 @@ export type ItemId =
   | "magnet";
 
 export const ITEMS: Record<ItemId, { emoji: string; name: string; uses: number; legendary?: boolean; desc: string }> = {
-  mushroom: { emoji: "🍄", name: "Turbo Mushroom", uses: 1, desc: "Quick speed boost" },
-  triple: { emoji: "🍄", name: "Triple Mushroom", uses: 3, desc: "Three boosts" },
-  banana: { emoji: "🍌", name: "Banana", uses: 1, desc: "Drop behind you — racers spin out" },
-  redshell: { emoji: "🔴", name: "Homing Shell", uses: 1, desc: "Hunts the racer right ahead of you" },
-  shield: { emoji: "🛡️", name: "Bubble Shield", uses: 1, desc: "Blocks the next hit" },
-  star: { emoji: "⭐", name: "Super Star", uses: 1, legendary: true, desc: "Invincible + faster; bump karts away" },
-  lightning: { emoji: "⚡", name: "Thunderbolt", uses: 1, legendary: true, desc: "Shrinks and slows every rival" },
-  rocket: { emoji: "🚀", name: "Rocket Ride", uses: 1, legendary: true, desc: "Autopilot at mega speed, smash through karts" },
-  blueshell: { emoji: "💙", name: "Sky Shell", uses: 1, legendary: true, desc: "Flies straight to 1st place" },
-  ghost: { emoji: "👻", name: "Phantom", uses: 1, legendary: true, desc: "Turn ghostly: pass through karts, immune to hits, faster" },
-  magnet: { emoji: "🧲", name: "Slipstream Magnet", uses: 1, legendary: true, desc: "Rockets you toward the racer ahead" },
-  golden: { emoji: "👑", name: "Golden Mushroom", uses: 1, legendary: true, desc: "Unlimited boosts for 7 seconds" },
+  mushroom: { emoji: "🍄", name: "Turbosvamp", uses: 1, desc: "Snabb speedboost" },
+  triple: { emoji: "🍄", name: "Trippelsvamp", uses: 3, desc: "Tre boostar" },
+  banana: { emoji: "🍌", name: "Banan", uses: 1, desc: "Släpp bakom dig — rivaler snurrar" },
+  redshell: { emoji: "🔴", name: "Jägarskal", uses: 1, desc: "Jagar föraren precis framför dig" },
+  shield: { emoji: "🛡️", name: "Bubbelsköld", uses: 1, desc: "Blockerar nästa träff" },
+  star: { emoji: "⭐", name: "Superstjärna", uses: 1, legendary: true, desc: "Odödlig + snabbare; knuffar bort karts" },
+  lightning: { emoji: "⚡", name: "Åskvigg", uses: 1, legendary: true, desc: "Krymper och saktar ner alla rivaler" },
+  rocket: { emoji: "🚀", name: "Raketfärd", uses: 1, legendary: true, desc: "Autopilot i megafart, krossar allt i vägen" },
+  blueshell: { emoji: "💙", name: "Himmelsskal", uses: 1, legendary: true, desc: "Flyger rakt till 1:a plats" },
+  ghost: { emoji: "👻", name: "Fantom", uses: 1, legendary: true, desc: "Bli spöklik: gå genom karts, immun och snabbare" },
+  magnet: { emoji: "🧲", name: "Slipstreammagnet", uses: 1, legendary: true, desc: "Drar dig mot föraren framför" },
+  golden: { emoji: "👑", name: "Gyllene svampen", uses: 1, legendary: true, desc: "Oändliga boostar i 7 sekunder" },
 };
 
 type W = [ItemId, number][];

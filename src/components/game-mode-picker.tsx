@@ -5,7 +5,8 @@ import { KEEN_BY_ID } from "@/lib/keens";
 import { MODE_IDENTITY, MODE_RULES, type ModeId } from "@/lib/game-modes";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { Anchor, Check, Coins, Cpu, Sparkles, TrendingUp, TriangleAlert, Wallet } from "lucide-react";
+import Link from "next/link";
+import { Anchor, Check, Coins, Cpu, Flag, Sparkles, TrendingUp, TriangleAlert, Wallet } from "lucide-react";
 
 /**
  * Choosing how a quiz is played, as a wall of posters.
@@ -217,6 +218,62 @@ export default function GameModePicker({
             </button>
           );
         })}
+
+        {/* Keen Kart is not a quiz economy, so it is a door rather than a
+            choice: picking it does not change how the quiz runs, it opens the
+            race. It lives in this wall because this wall is where a host
+            decides what the class is doing. */}
+        <Link
+          href="/kart"
+          style={{ animationDelay: `${MODE_CARDS.length * 60}ms` }}
+          className="group relative animate-fade-up overflow-hidden rounded-[24px] border-2 border-white/10 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-white/40"
+        >
+          <span className="absolute inset-0 bg-gradient-to-br from-sky-400 via-indigo-600 to-slate-950" aria-hidden />
+          <span
+            aria-hidden
+            className="absolute inset-0 bg-[radial-gradient(120%_90%_at_0%_0%,rgba(255,255,255,0.22),transparent_55%)]"
+          />
+          <span aria-hidden className="pointer-events-none absolute -right-10 -top-12 h-32 w-32 rounded-full bg-white/20 blur-2xl" />
+
+          <span className="relative flex h-full min-h-[196px] flex-col p-4">
+            <span className="flex items-start justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-black/30 px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-[0.12em] text-white/75">
+                <Flag className="h-3 w-3" />
+                Race · live · 11 banor
+              </span>
+              <span className="shrink-0 rounded-full border border-white/20 px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-white/45">
+                Spela
+              </span>
+            </span>
+
+            <span className="mt-3 block font-display text-xl font-extrabold leading-tight text-white drop-shadow">
+              Keen Kart
+            </span>
+            <span className="mt-1 block max-w-[30rem] text-[11px] font-semibold leading-snug text-white/80">
+              Kör ikapp i 3D med hela klassen — drifta, ta items och ta dig förbi botar. Eget rum med kod.
+            </span>
+
+            <span className="mt-3 grid grid-cols-3 gap-1.5">
+              {[
+                { label: "Spelare", value: "2–80" },
+                { label: "Varv", value: "3" },
+                { label: "Läge", value: "Race" },
+              ].map((n) => (
+                <span key={n.label} className="rounded-lg bg-black/25 px-1.5 py-1">
+                  <span className="block truncate font-mono text-[11px] font-extrabold leading-tight text-white" data-no-translate>
+                    {n.value}
+                  </span>
+                  <span className="mt-0.5 block text-[8px] font-bold uppercase tracking-[0.1em] text-white/45">{n.label}</span>
+                </span>
+              ))}
+            </span>
+
+            <span className="mt-auto flex items-center justify-between gap-2 pt-2">
+              <span className="text-[9px] font-bold uppercase tracking-wider text-white/45">Egen skärm · öppnas direkt</span>
+              <span className="text-[9px] font-extrabold uppercase tracking-wider text-white/80">Kör →</span>
+            </span>
+          </span>
+        </Link>
       </div>
 
       {/* The answer sheet: what the poster's numbers actually mean, in words. */}

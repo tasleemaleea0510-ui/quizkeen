@@ -111,8 +111,8 @@ export function isHost() {
 }
 
 export function nameOf(id: string) {
-  if (id === playerId) return "You";
-  return game.remotes.get(id)?.name ?? game.bots.get(id)?.name ?? game.roster.find((r) => r.id === id)?.name ?? "Someone";
+  if (id === playerId) return "Du";
+  return game.remotes.get(id)?.name ?? game.bots.get(id)?.name ?? game.roster.find((r) => r.id === id)?.name ?? "Någon";
 }
 
 export const isInvincible = (now = performance.now()) => game.starUntil > now || game.rocketUntil > now || game.ghostUntil > now;
@@ -123,11 +123,12 @@ export function hitLocal(kind: string, by: string) {
   if (isInvincible(now) || game.phase === "finished") return;
   if (game.shieldUntil > now) {
     game.shieldUntil = 0;
-    pushFeed(`🛡️ Your shield blocked ${nameOf(by)}'s ${kind}!`);
+    pushFeed(`🛡️ Skölden stoppade ${nameOf(by)}s ${ITEMS[kind as ItemId]?.name ?? kind}!`);
     return;
   }
   game.spinUntil = now + 1300;
-  pushFeed(`💥 ${nameOf(by)} hit you with ${kind}`);
+  const what = ITEMS[kind as ItemId]?.name ?? kind;
+  pushFeed(`💥 ${nameOf(by)} träffade dig med ${what}`);
 }
 
 export function hitBot(id: string) {
@@ -158,12 +159,63 @@ export function applyZap(by: string) {
     b.spinUntil = now + 900;
   }
   game.flashUntil = now + 350;
-  pushFeed(`⚡ ${nameOf(by)} struck everyone with lightning!`);
+  pushFeed(`⚡ ${nameOf(by)} slog alla med blixt!`);
 }
 
 export function addShot(s: Omit<Shot, "start" | "landed" | "dur">) {
   const dur = s.kind === "blue" ? 2600 : 1300;
   game.shots.push({ ...s, start: performance.now(), dur, landed: false });
+}
+
+/**
+ * A racer who opened the link after the lights went out.
+ *
+ * Without this, the second pupil to join a race in progress sat on the grid
+ * forever: the only thing that ever starts a race is the host's one-shot
+ * `start` broadcast, which they were not there for. The host answers a
+ * latecomer's `hello` with the race's phase and how long it has been running,
+ * and this drops them onto the road with everyone else.
+ */
+export function joinRace(elapsedMs: number, botCount: number) {
+  beginCountdown(botCount);
+  game.phase = "racing";
+  game.raceStart = performance.now() - Math.max(0, Math.round(elapsedMs));
+  game.countdownEnd = 0;
+}
+
+/** Back to the lobby without a reload picking up the old race. */
+export function leaveRace() {
+  game.phase = "grid";
+  game.finishTime = 0;
+  game.progress = 0;
+  game.lap = 0;
+  game.bots.clear();
+  game.hazards.clear();
+  game.shots = [];
+  game.feed = [];
+}
+
+/** Best finish on a track, in this browser. Records stay local on purpose. */
+export function bestTimeFor(mapId: string): number {
+  try {
+    const raw = Number(localStorage.getItem(`kart-best:${mapId}`));
+    return Number.isFinite(raw) ? raw : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Returns true when this finish beat the stored time. */
+export function saveBestTime(mapId: string, ms: number): boolean {
+  if (!ms) return false;
+  const prev = bestTimeFor(mapId);
+  if (prev && prev <= ms) return false;
+  try {
+    localStorage.setItem(`kart-best:${mapId}`, String(Math.round(ms)));
+  } catch {
+    /* a browser without storage still races */
+  }
+  return true;
 }
 
 /** Called on every client when a race starts (host broadcast or own click). */
@@ -206,9 +258,10 @@ export function standings(): Standing[] {
 }
 
 export function ordinal(n: number) {
-  const s = ["th", "st", "nd", "rd"];
+  // Swedish ordinals: 1:a, 2:a, 3:e … 21:a, but 11:e and 12:e.
   const v = n % 100;
-  return n + (s[(v - 20) % 10] || s[v] || s[0]!);
+  const suffix = (v === 1 || v === 2) && n % 10 === v ? "a" : "e";
+  return `${n}:${suffix}`;
 }
 
 export function formatTime(ms: number) {

@@ -1,10 +1,22 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "./ui";
 import { LAPS } from "./track";
-import { itemEmoji, beginCountdown, formatTime, game, isHost, ordinal, playerId, standings } from "./store";
+import {
+  beginCountdown,
+  bestTimeFor,
+  formatTime,
+  game,
+  isHost,
+  itemEmoji,
+  leaveRace,
+  ordinal,
+  playerId,
+  saveBestTime,
+  standings,
+} from "./store";
 import { ITEMS, type ItemId } from "./items";
 import { MAX_RACERS } from "./track";
-import { initAudio } from "./audio";
+import { initAudio, isMuted, setMuted } from "./audio";
 
 const ROULETTE = Object.keys(ITEMS) as ItemId[];
 
@@ -34,9 +46,13 @@ function TouchBtn({ code, label, className }: { code: string; label: string; cla
   );
 }
 
-export function Hud({ room, mapName }: { room: string; mapName: string }) {
+export function Hud({ room, mapName, mapId }: { room: string; mapName: string; mapId: string }) {
   useTick(100);
   const [copied, setCopied] = useState(false);
+  const [muted, setMutedState] = useState(() => isMuted());
+  const [best, setBest] = useState(0);
+  const [record, setRecord] = useState(false);
+  const recorded = useRef(0);
   const [bots, setBots] = useState(() => (game.training ? 7 : 0));
   const now = performance.now();
   const rank = standings();
@@ -48,8 +64,21 @@ export function Hud({ room, mapName }: { room: string; mapName: string }) {
   const cd = Math.ceil((game.countdownEnd - now) / 1000);
   const time = game.phase === "racing" ? now - game.raceStart : game.phase === "finished" ? game.finishTime : 0;
 
+  useEffect(() => {
+    setBest(bestTimeFor(mapId));
+  }, [mapId]);
+
+  // A finish is recorded once per race, not on every 100 ms tick.
+  useEffect(() => {
+    if (game.phase !== "finished" || !game.finishTime || recorded.current === game.finishTime) return;
+    recorded.current = game.finishTime;
+    setRecord(saveBestTime(mapId, game.finishTime));
+    setBest(bestTimeFor(mapId));
+  }, [game.phase, game.finishTime, mapId]);
+
   const start = () => {
     initAudio();
+    setRecord(false);
     const humans = game.roster.length + 1;
     const n = Math.max(0, Math.min(bots, MAX_RACERS - humans));
     game.send("start", { by: playerId, bots: n });
@@ -62,16 +91,25 @@ export function Hud({ room, mapName }: { room: string; mapName: string }) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
-      /* ignore */
+      /* clipboard can be blocked; the room code is still on screen */
     }
+  };
+  const quit = () => {
+    leaveRace();
+    window.location.href = "/kart";
+  };
+  const toggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    setMutedState(next);
   };
 
   return (
     <div className="pointer-events-none absolute inset-0 z-10 select-none">
       {/* Top bar */}
-      <div className="flex items-start justify-between p-4">
+      <div className="flex items-start justify-between gap-2 p-4">
         <div className="hud-chip">
-          <div className="hud-label">Lap</div>
+          <div className="hud-label">Varv</div>
           <div className="hud-big">
             {lap}<span className="hud-small">/{LAPS}</span>
           </div>
@@ -79,15 +117,20 @@ export function Hud({ room, mapName }: { room: string; mapName: string }) {
         </div>
         <div className="pointer-events-auto flex flex-col items-center gap-2">
           <button onClick={share} className="hud-chip hud-room">
-            Room <b>{room}</b> · {copied ? "Link copied!" : "Copy invite link"}
+            Rum <b>{room}</b> · {copied ? "Länk kopierad!" : "Kopiera länk"}
           </button>
-          <button onClick={() => { window.location.href = "/kart"; }} className="hud-chip hud-room">
-            🚪 Leave race
-          </button>
+          <div className="flex items-center gap-2">
+            <button onClick={toggleMute} className="hud-chip hud-room" aria-label={muted ? "Slå på ljud" : "Stäng av ljud"}>
+              {muted ? "🔇 Ljud av" : "🔊 Ljud på"}
+            </button>
+            <button onClick={quit} className="hud-chip hud-room">
+              🚪 Lämna racet
+            </button>
+          </div>
         </div>
         <div className="hud-chip text-right">
-          <div className="hud-place">{place >= 0 ? ordinal(place + 1) : "-"}</div>
-          <div className="hud-label">of {rank.length}</div>
+          <div className="hud-place">{place >= 0 ? ordinal(place + 1) : "–"}</div>
+          <div className="hud-label">av {rank.length}</div>
         </div>
       </div>
 
@@ -100,7 +143,7 @@ export function Hud({ room, mapName }: { room: string; mapName: string }) {
             {r.f ? <span className="ml-auto tabular-nums">{formatTime(r.f)}</span> : null}
           </div>
         ))}
-        {rank.length > 8 && <div className="hud-label">+{rank.length - 8} more racers</div>}
+        {rank.length > 8 && <div className="hud-label">+{rank.length - 8} fler förare</div>}
       </div>
 
       {/* Item feed */}
@@ -116,15 +159,15 @@ export function Hud({ room, mapName }: { room: string; mapName: string }) {
           {game.item ? (game.rolling > now ? itemEmoji(ROULETTE[Math.floor(now / 80) % ROULETTE.length]!) : itemEmoji(game.item)) : game.goldenUntil > now ? "👑" : ""}
         </div>
         <div className="hud-label max-w-32 text-center">
-          {game.item && game.rolling <= now ? <><b>{ITEMS[game.item].name}</b>{game.itemUses > 1 ? ` ×${game.itemUses}` : ""}<br />Press E</> : game.goldenUntil > now ? "Spam E!" : "Item"}
+          {game.item && game.rolling <= now ? <><b>{ITEMS[game.item].name}</b>{game.itemUses > 1 ? ` ×${game.itemUses}` : ""}<br />Tryck E</> : game.goldenUntil > now ? "Spamma E!" : "Item"}
         </div>
       </div>
 
       {/* Speed + drift */}
       <div className="absolute bottom-6 right-6 hidden text-right md:block">
         <div className="hud-speed tabular-nums">{kmh}</div>
-        <div className="hud-label">km/h {game.boost > 0 ? "· BOOST!" : game.offroad ? "· off-road" : ""}</div>
-        {game.driftLevel > 0 && <div className={`drift-pill drift-${game.driftLevel}`}>{game.driftLevel === 2 ? "SUPER DRIFT" : "DRIFT"}</div>}
+        <div className="hud-label">km/h {game.boost > 0 ? "· BOOST!" : game.offroad ? "· offroad" : ""}</div>
+        {game.driftLevel > 0 && <div className={`drift-pill drift-${game.driftLevel}`}>{game.driftLevel === 2 ? "SUPERDRIFT" : "DRIFT"}</div>}
       </div>
 
       {/* Countdown */}
@@ -135,7 +178,7 @@ export function Hud({ room, mapName }: { room: string; mapName: string }) {
       )}
       {game.phase === "racing" && now - game.raceStart < 900 && (
         <div className="absolute inset-0 flex items-center justify-center">
-          <div className="countdown countdown-go">GO!</div>
+          <div className="countdown countdown-go">KÖR!</div>
         </div>
       )}
 
@@ -143,32 +186,35 @@ export function Hud({ room, mapName }: { room: string; mapName: string }) {
       {game.phase === "grid" && (
         <div className="absolute inset-x-0 bottom-24 flex justify-center px-4 md:bottom-10">
           <div className="panel pointer-events-auto w-full max-w-md text-center">
-            <div className="panel-title">Ready to race</div>
+            <div className="panel-title">Klart att köra</div>
             <div className="mt-1 text-sm font-bold">{mapName}</div>
             <p className="mt-1 text-sm text-muted-foreground">
-              Share the invite link so friends join this room. Drive around while you wait!
+              Dela länken så fler kan joina. Kör runt banan medan du väntar!
             </p>
             <div className="mt-3 flex flex-wrap justify-center gap-2">
               {players.slice(0, 24).map((p) => (
-                <span key={p.id} className="player-pill">{p.name}{p.id === playerId ? " (you)" : ""}</span>
+                <span key={p.id} className="player-pill">{p.name}{p.id === playerId ? " (du)" : ""}</span>
               ))}
             </div>
-            {players.length > 24 && <div className="mt-1 text-xs">+{players.length - 24} more</div>}
+            {players.length > 24 && <div className="mt-1 text-xs">+{players.length - 24} fler</div>}
+            {best > 0 && (
+              <div className="mt-2 text-xs font-bold text-primary">🏁 Personbästa: {formatTime(best)}</div>
+            )}
             {host && (
               <label className="mt-3 flex items-center justify-center gap-3 text-sm font-semibold">
-                Computer racers: <b className="w-6">{Math.min(bots, MAX_RACERS - players.length)}</b>
+                Datorförare: <b className="w-6">{Math.min(bots, MAX_RACERS - players.length)}</b>
                 <input type="range" min={0} max={Math.max(0, MAX_RACERS - players.length)} value={Math.min(bots, MAX_RACERS - players.length)} onChange={(e) => setBots(+e.target.value)} className="accent-primary" />
               </label>
             )}
             <div className="mt-4">
               {host ? (
-                <Button variant="race" size="lg" onClick={start}>Start race</Button>
+                <Button variant="race" size="lg" onClick={start}>Starta race</Button>
               ) : (
-                <div className="text-sm font-semibold">Waiting for the host to start…</div>
+                <div className="text-sm font-semibold">Väntar på att värden ska starta…</div>
               )}
             </div>
             <p className="mt-3 hidden text-xs text-muted-foreground md:block">
-              W/↑ gas · S/↓ brake · A D/← → steer · Space drift (release for boost) · E use item
+              W/↑ gas · S/↓ broms · A D/← → styr · Mellanslag drift (släpp för boost) · E använd item
             </p>
           </div>
         </div>
@@ -179,18 +225,20 @@ export function Hud({ room, mapName }: { room: string; mapName: string }) {
         <div className="absolute inset-0 flex items-center justify-center px-4">
           <div className="panel pointer-events-auto w-full max-w-sm text-center">
             <div className="hud-place">{ordinal(place + 1)}</div>
-            <div className="panel-title">Finished in {formatTime(game.finishTime)}</div>
+            <div className="panel-title">Klar på {formatTime(game.finishTime)}</div>
+            {record && <div className="mt-1 text-sm font-extrabold text-primary">🏁 Nytt personbästa!</div>}
+            {!record && best > 0 && <div className="mt-1 text-xs font-bold text-muted-foreground">Personbästa: {formatTime(best)}</div>}
             <div className="mt-3 flex max-h-72 flex-col gap-1 overflow-y-auto text-left">
               {rank.map((r, i) => (
                 <div key={r.id} className={`hud-row ${r.id === playerId ? "hud-row-me" : ""}`}>
                   <span className="w-6">{i + 1}</span>
                   <span className="truncate">{r.name}</span>
-                  <span className="ml-auto tabular-nums">{r.f ? formatTime(r.f) : "racing…"}</span>
+                  <span className="ml-auto tabular-nums">{r.f ? formatTime(r.f) : "kör…"}</span>
                 </div>
               ))}
             </div>
             {host && (
-              <Button variant="race" size="lg" className="mt-4" onClick={start}>Race again</Button>
+              <Button variant="race" size="lg" className="mt-4" onClick={start}>Kör igen</Button>
             )}
           </div>
         </div>

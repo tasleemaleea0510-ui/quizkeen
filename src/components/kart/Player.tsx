@@ -36,7 +36,7 @@ function useItem(s: { x: number; z: number; ry: number; boost: number }, now: nu
     case "golden":
       game.goldenUntil = now + 7000;
       s.boost = Math.max(s.boost, 1.6);
-      pushFeed("👑 Golden Mushroom! Spam your item key for boosts!");
+      pushFeed("👑 Gyllene svampen! Spamma item-knappen för boostar!");
       beep(520, 0.4, "triangle", 0.12);
       break;
     case "banana": {
@@ -53,34 +53,34 @@ function useItem(s: { x: number; z: number; ry: number; boost: number }, now: nu
       const me = rank.findIndex((r) => r.id === playerId);
       const target = it === "blueshell" ? (rank[0]?.id === playerId ? rank[1] : rank[0]) : rank[me - 1];
       if (!target) {
-        pushFeed("Nobody ahead to hit — you're in front!");
+        pushFeed("Ingen framför dig att träffa — du leder!");
         break;
       }
       const shot = { id: `s-${playerId.slice(0, 6)}-${Math.round(now)}`, by: playerId, target: target.id, kind: it === "blueshell" ? ("blue" as const) : ("red" as const), fx: s.x, fz: s.z };
       addShot(shot);
       game.send("shot", shot);
-      pushFeed(`${ITEMS[it].emoji} Fired at ${target.name}!`);
+      pushFeed(`${ITEMS[it].emoji} Avfyrad på ${target.name}!`);
       beep(it === "blueshell" ? 240 : 600, 0.3, "square", 0.1);
       break;
     }
     case "star":
       game.starUntil = now + 7500;
-      pushFeed("⭐ SUPER STAR! You're unstoppable!");
+      pushFeed("⭐ SUPERSTJÄRNA! Ingen stoppar dig!");
       beep(880, 0.5, "triangle", 0.12);
       break;
     case "rocket":
       game.rocketUntil = now + 4200;
-      pushFeed("🚀 Rocket Ride! Hold on tight!");
+      pushFeed("🚀 Raketfärd! Håll i dig!");
       beep(160, 0.6, "sawtooth", 0.12);
       break;
     case "shield":
       game.shieldUntil = now + 15000;
-      pushFeed("🛡️ Bubble Shield up!");
+      pushFeed("🛡️ Bubbelsköld på!");
       beep(700, 0.25, "sine", 0.1);
       break;
     case "ghost":
       game.ghostUntil = now + 6000;
-      pushFeed("👻 Phantom mode! Nothing can touch you.");
+      pushFeed("👻 Fantomläge! Inget kan röra dig.");
       beep(250, 0.5, "sine", 0.1);
       break;
     case "magnet": {
@@ -88,7 +88,7 @@ function useItem(s: { x: number; z: number; ry: number; boost: number }, now: nu
       const me = rank.findIndex((r) => r.id === playerId);
       const target = rank[me - 1];
       s.boost = Math.max(s.boost, target ? 3.2 : 2);
-      pushFeed(target ? `🧲 Slipstreaming toward ${target.name}!` : "🧲 Mega boost!");
+      pushFeed(target ? `🧲 Slipstream mot ${target.name}!` : "🧲 Megaboost!");
       beep(420, 0.4, "sawtooth", 0.1);
       break;
     }
@@ -291,7 +291,7 @@ export function Player({ localRef }: { localRef: React.MutableRefObject<{ x: num
           game.item = it;
           game.itemUses = ITEMS[it].uses;
           game.rolling = now + 900;
-          if (b.golden) pushFeed(`✨ Golden box! You got ${ITEMS[it].emoji} ${ITEMS[it].name}`);
+          if (b.golden) pushFeed(`✨ Gyllene låda! Du fick ${ITEMS[it].emoji} ${ITEMS[it].name}`);
           beep(b.golden ? 1320 : 990, 0.12, "square", 0.08);
         }
       }
@@ -305,10 +305,10 @@ export function Player({ localRef }: { localRef: React.MutableRefObject<{ x: num
         if (!isInvincible(now)) {
           if (game.shieldUntil > now) {
             game.shieldUntil = 0;
-            pushFeed("🛡️ Shield saved you from a banana!");
+            pushFeed("🛡️ Skölden räddade dig från en banan!");
           } else {
             game.spinUntil = now + 1200;
-            pushFeed("🍌 Slipped on a banana!");
+            pushFeed("🍌 Du slant på en banan!");
             beep(150, 0.3, "triangle", 0.1);
           }
         }
@@ -330,7 +330,7 @@ export function Player({ localRef }: { localRef: React.MutableRefObject<{ x: num
       game.lap += 1;
       if (game.lap > 1 && game.lap <= LAPS) {
         beep(760, 0.15, "triangle");
-        if (game.lap === LAPS) pushFeed("🏁 Final lap!");
+        if (game.lap === LAPS) pushFeed("🏁 Sista varvet!");
       }
       if (game.lap > LAPS && game.phase === "racing") {
         game.phase = "finished";

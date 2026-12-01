@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, Flag, Gamepad2, Map as MapIcon, Users } from "lucide-react";
-import { COLOR_PRESETS, KARTS, game } from "./store";
+import { COLOR_PRESETS, KARTS, bestTimeFor, formatTime, game } from "./store";
 import { MAPS, makeRoomCode, mapFromCode } from "./maps";
 
 /**
@@ -23,7 +23,7 @@ import { MAPS, makeRoomCode, mapFromCode } from "./maps";
 const Game = dynamic(() => import("./Game").then((m) => m.Game), {
   ssr: false,
   loading: () => (
-    <div className="kart-root fixed inset-0 z-40 grid place-items-center bg-slate-950">
+    <div className="kart-root grid min-h-[100dvh] place-items-center bg-slate-950">
       <p className="font-display text-lg font-extrabold text-indigo-200">Warming up engines…</p>
     </div>
   ),
@@ -81,14 +81,10 @@ export default function KartApp() {
     setRoom(roomCode);
   };
 
-  if (room)
-    return (
-      <div className="kart-root">
-        <Game room={room} />
-      </div>
-    );
+  if (room) return <Game room={room} />;
 
   const track = MAPS[mapIdx]!;
+  const best = bestTimeFor(track.id);
 
   return (
     <div className="kart-root relative min-h-screen overflow-hidden bg-slate-950">
@@ -234,6 +230,9 @@ export default function KartApp() {
                 {track.emoji} {track.name}
               </span>{" "}
               — {track.blurb}
+              <span className="mt-1 block text-[11px] font-bold text-indigo-300">
+                🏁 Personbästa: {best ? formatTime(best) : "inget än — kör först!"}
+              </span>
             </p>
 
             <button
