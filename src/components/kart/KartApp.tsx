@@ -29,14 +29,6 @@ const Game = dynamic(() => import("./Game").then((m) => m.Game), {
   ),
 });
 
-const KART_COLORS: Record<string, string> = {
-  oobi: "kart-swatch-1",
-  oodi: "kart-swatch-2",
-  ooli: "kart-swatch-3",
-  oopi: "kart-swatch-4",
-  oozi: "kart-swatch-5",
-};
-
 export default function KartApp() {
   const [room, setRoom] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -44,6 +36,10 @@ export default function KartApp() {
   const [color, setColor] = useState("#ff3b3b");
   const [mapIdx, setMapIdx] = useState(0);
   const [code, setCode] = useState("");
+  // Read after mount: localStorage is not available while the page is rendered
+  // on the server, and a stored time in the first client render would not match
+  // the server's "inget än" (React hydration error #425).
+  const [best, setBest] = useState(0);
 
   // Restore the racer's last look, and honour an invite link.
   useEffect(() => {
@@ -65,6 +61,10 @@ export default function KartApp() {
     }
   }, []);
 
+  useEffect(() => {
+    setBest(bestTimeFor(MAPS[mapIdx]!.id));
+  }, [mapIdx]);
+
   const go = (roomCode: string, training = false) => {
     const nm = name.trim().slice(0, 14) || `Racer${Math.floor(Math.random() * 90 + 10)}`;
     localStorage.setItem("kart-name", nm);
@@ -84,7 +84,6 @@ export default function KartApp() {
   if (room) return <Game room={room} />;
 
   const track = MAPS[mapIdx]!;
-  const best = bestTimeFor(track.id);
 
   return (
     <div className="kart-root relative min-h-screen overflow-hidden bg-slate-950">
@@ -162,7 +161,7 @@ export default function KartApp() {
 
             <p className="mt-5 text-xs font-bold uppercase tracking-wider text-slate-400">Välj kart</p>
             <div className="mt-2 grid grid-cols-5 gap-2">
-              {KARTS.map((k) => (
+              {KARTS.map((k, i) => (
                 <button
                   key={k.id}
                   type="button"
@@ -170,7 +169,8 @@ export default function KartApp() {
                   aria-pressed={kart === k.id}
                   className={`kart-pick ${kart === k.id ? "kart-pick-on" : ""}`}
                 >
-                  <span className={`kart-swatch ${KART_COLORS[k.id]}`} />
+                  {/* The swatches are the same five colours kart.css paints the models with. */}
+                  <span className={`kart-swatch kart-swatch-${i + 1}`} />
                   <span className="text-[11px] font-bold text-white">{k.label}</span>
                 </button>
               ))}

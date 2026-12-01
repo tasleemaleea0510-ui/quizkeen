@@ -29,7 +29,7 @@ const SECTIONS = [
     icon: BookOpen,
     title: "Spelmanual",
     accent: "text-amber-300",
-    body: "Alla fyra lägen, kistornas odds, försvarens priser och Mint-trappan. Manualen läser samma regler som spelet, så siffrorna stämmer alltid.",
+    body: "Fyra quizlägen och Keen Kart, kistornas odds, försvarens priser och Mint-trappan. Manualen läser samma regler som spelet, så siffrorna stämmer alltid.",
     links: [{ href: "/manual", label: "Öppna manualen" }],
   },
   {

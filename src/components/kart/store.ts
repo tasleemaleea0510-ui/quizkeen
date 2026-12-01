@@ -73,6 +73,8 @@ export const game = {
   joined: Date.now(),
   botCount: 0,
   training: false,
+  /** True when this racer joined after the start; their time is not a record. */
+  midrace: false,
   // status effects (performance.now() timestamps)
   spinUntil: 0,
   starUntil: 0,
@@ -181,6 +183,7 @@ export function joinRace(elapsedMs: number, botCount: number) {
   game.phase = "racing";
   game.raceStart = performance.now() - Math.max(0, Math.round(elapsedMs));
   game.countdownEnd = 0;
+  game.midrace = true;
 }
 
 /** Back to the lobby without a reload picking up the old race. */
@@ -224,6 +227,7 @@ export function beginCountdown(botCount: number) {
   game.slot = Math.max(0, humans.indexOf(playerId));
   game.botCount = botCount;
   game.phase = "countdown";
+  game.midrace = false;
   game.countdownEnd = performance.now() + 3500;
   game.lap = 0;
   game.finishTime = 0;

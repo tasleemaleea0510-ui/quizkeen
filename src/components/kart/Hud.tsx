@@ -72,8 +72,10 @@ export function Hud({ room, mapName, mapId }: { room: string; mapName: string; m
   useEffect(() => {
     if (game.phase !== "finished" || !game.finishTime || recorded.current === game.finishTime) return;
     recorded.current = game.finishTime;
-    setRecord(saveBestTime(mapId, game.finishTime));
-    setBest(bestTimeFor(mapId));
+    if (!game.midrace) {
+      setRecord(saveBestTime(mapId, game.finishTime));
+      setBest(bestTimeFor(mapId));
+    }
   }, [game.phase, game.finishTime, mapId]);
 
   const start = () => {
@@ -226,8 +228,15 @@ export function Hud({ room, mapName, mapId }: { room: string; mapName: string; m
           <div className="panel pointer-events-auto w-full max-w-sm text-center">
             <div className="hud-place">{ordinal(place + 1)}</div>
             <div className="panel-title">Klar på {formatTime(game.finishTime)}</div>
-            {record && <div className="mt-1 text-sm font-extrabold text-primary">🏁 Nytt personbästa!</div>}
-            {!record && best > 0 && <div className="mt-1 text-xs font-bold text-muted-foreground">Personbästa: {formatTime(best)}</div>}
+            {game.midrace ? (
+              <div className="mt-1 text-xs font-bold text-muted-foreground">
+                Du hoppade in mitt i racet — tiden räknas från startskottet och sparas inte som rekord.
+              </div>
+            ) : record ? (
+              <div className="mt-1 text-sm font-extrabold text-primary">🏁 Nytt personbästa!</div>
+            ) : best > 0 ? (
+              <div className="mt-1 text-xs font-bold text-muted-foreground">Personbästa: {formatTime(best)}</div>
+            ) : null}
             <div className="mt-3 flex max-h-72 flex-col gap-1 overflow-y-auto text-left">
               {rank.map((r, i) => (
                 <div key={r.id} className={`hud-row ${r.id === playerId ? "hud-row-me" : ""}`}>
@@ -245,7 +254,7 @@ export function Hud({ room, mapName, mapId }: { room: string; mapName: string; m
       )}
 
       {/* Touch controls */}
-      <div className="pointer-events-auto absolute inset-x-0 bottom-3 flex justify-between px-3 md:hidden">
+      <div className="touch-row pointer-events-auto absolute inset-x-0 bottom-3 flex justify-between px-3 md:hidden">
         <div className="flex gap-2">
           <TouchBtn code="ArrowLeft" label="◀" />
           <TouchBtn code="ArrowRight" label="▶" />
