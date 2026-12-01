@@ -56,6 +56,10 @@ export default function KartApp() {
       game.kart = k;
       game.color = c;
       game.training = false;
+      // Entering a room is the join, not loading the lobby: the host is the
+      // earliest *racer* in the room, so a pupil who idled on /kart before
+      // typing a code must not outrank a host who has been waiting in it.
+      game.joined = Date.now();
       setRoom(wanted.toUpperCase());
       setCode(wanted.toUpperCase());
     }
@@ -75,6 +79,7 @@ export default function KartApp() {
     game.kart = kart;
     game.phase = "grid";
     game.training = training;
+    game.joined = Date.now();
     const url = new URL(window.location.href);
     url.searchParams.set("room", roomCode);
     window.history.replaceState(null, "", url);

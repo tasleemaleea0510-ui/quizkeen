@@ -46,6 +46,21 @@ export function Net({
       if (s.id === playerId) return;
       game.remotes.set(s.id, { ...s, at: performance.now() });
     };
+
+    // A sync is a state transition, so it is only honoured when it comes from
+    // the room's host: the earliest presence in the room, not merely somebody
+    // who claimed the word "sync". The reply can arrive before presence has
+    // reached us, so an unverifiable one waits for the next presence event
+    // rather than being dropped or blindly applied.
+    type Sync = { by: string; to: string; phase: string; bots: number; elapsed: number };
+    let pendingSync: Sync | null = null;
+    const fromHost = (by: string) =>
+      by !== playerId && game.roster.some((r) => r.id === by) && hostId() === by;
+    const applySync = (p: Sync) => {
+      if (game.phase !== "grid") return;
+      if (p.phase === "racing" || p.phase === "finished") joinRace(p.elapsed, p.bots);
+      else beginCountdown(p.bots);
+    };
     channel
       .on("broadcast", { event: "state" }, ({ payload }) => {
         const s = payload as RemoteState;
@@ -76,13 +91,10 @@ export function Net({
         });
       })
       .on("broadcast", { event: "sync" }, ({ payload }) => {
-        const p = payload as { by: string; to: string; phase: string; bots: number; elapsed: number };
-        // The reply can land before presence has reached us, so the sender is
-        // trusted as the host here (only a host sends a sync) — otherwise a
-        // latecomer would ignore the one message that gets them into the race.
+        const p = payload as Sync;
         if (p.to !== playerId || p.by === playerId || game.phase !== "grid") return;
-        if (p.phase === "racing" || p.phase === "finished") joinRace(p.elapsed, p.bots);
-        else beginCountdown(p.bots);
+        if (fromHost(p.by)) applySync(p);
+        else pendingSync = p;
       })
       .on("broadcast", { event: "hit" }, ({ payload }) => {
         const p = payload as { target: string; kind: string; by: string };
@@ -114,6 +126,16 @@ export function Net({
           }));
         for (const [id, r] of Array.from(game.remotes.entries()))
           if (!game.roster.some((x) => x.id === r.owner)) game.remotes.delete(id);
+
+        if (pendingSync && fromHost(pendingSync.by)) {
+          const p = pendingSync;
+          pendingSync = null;
+          applySync(p);
+        } else if (game.phase === "grid" && !isHost()) {
+          // Presence has changed and we are still waiting: ask again. A hello is
+          // only answered by the host, so this cannot loop with other joiners.
+          channel.send({ type: "broadcast", event: "hello", payload: { by: playerId } });
+        }
       })
       .subscribe((status) => {
         if (status === "SUBSCRIBED") {

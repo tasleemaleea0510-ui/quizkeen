@@ -254,7 +254,7 @@ export function Hud({ room, mapName, mapId }: { room: string; mapName: string; m
       )}
 
       {/* Touch controls */}
-      <div className="touch-row pointer-events-auto absolute inset-x-0 bottom-3 flex justify-between px-3 md:hidden">
+      <div className="touch-row pointer-events-auto absolute inset-x-0 bottom-3 flex justify-between px-3">
         <div className="flex gap-2">
           <TouchBtn code="ArrowLeft" label="◀" />
           <TouchBtn code="ArrowRight" label="▶" />

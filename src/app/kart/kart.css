@@ -218,6 +218,19 @@
   height: 4.6rem;
 }
 
+/* Touch controls are for anything you drive with a thumb: phones and school
+ * iPads, which are 768–1024 CSS px wide and have no keyboard — hiding the row
+ * at `md` left them with no way to steer. A fine pointer with hover (a mouse)
+ * is the case that hides them. */
+.kart-root .touch-row {
+  display: flex;
+}
+@media (hover: hover) and (pointer: fine) {
+  .kart-root .touch-row {
+    display: none;
+  }
+}
+
 /* The throttle is held with one thumb on a school phone. Six buttons at the
  * desktop size need ~430 px, which clipped the GAS button even at 390 px, so
  * the row shrinks below the width of a large phone — sized to fit a 320 px
