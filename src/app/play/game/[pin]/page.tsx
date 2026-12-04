@@ -421,6 +421,9 @@ function GameInner() {
     hostSendRef.current("answer", {
       name,
       choices,
+      // Which question of the sheet this answers. Without it the host cannot
+      // score a self-paced race at all and the seat waits forever.
+      q: questionRef.current?.index ?? 0,
       // The flashcard battle still reads a single number.
       choice: choices[0],
       acc: accountRef.current || undefined,

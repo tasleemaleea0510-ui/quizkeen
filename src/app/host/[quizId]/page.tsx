@@ -218,7 +218,7 @@ export default function HostPage() {
       // room from progress alone — it needs the points beside it. One extra
       // packet, throttled on the same timer as `progress`.
       broadcast("board", { scores: scoresRef.current, progress: progressRef.current });
-    }, 1500);
+    }, 2000);
   }
 
   /** Move one seat from its window into the next question of its race. */
@@ -436,7 +436,10 @@ export default function HostPage() {
     inbox.on("broadcast", { event: "pace-next" }, (msg) => {
       const { name } = (msg.payload ?? {}) as { name?: string };
       if (!name || phaseRef.current !== "live") return;
-      if (!heistRef.current?.players[name]) return;
+      // A classic race has no heist seat, so requiring one made Fortsätt a
+      // dead button in the very mode the lobby starts in.
+      if (!raceRef.current) return;
+      if (heistRef.current && !heistRef.current.players[name]) return;
       advanceSeat(name);
     });
     // A player raiding, fortifying or saving. The host is the only authority on
@@ -813,7 +816,7 @@ export default function HostPage() {
         if (heistRef.current && !heistRef.current.players[seat]) continue;
         sendPace(seat);
       }
-    }, 8000);
+    }, 10000);
     return () => clearInterval(iv);
   }, [phase]);
 
