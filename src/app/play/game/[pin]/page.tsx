@@ -93,6 +93,9 @@ function GameInner() {
     progress: Record<string, { correct?: number; answered?: number }>;
   }>({ scores: {}, progress: {} });
   const continueSentRef = useRef(false);
+  // The last answer, kept so a school-wifi drop can be retried until the reveal
+  // lands. The host already ignores a second answer for the same question.
+  const pendingAnswerRef = useRef<{ q: number; payload: Record<string, unknown> } | null>(null);
   // Has anything arrived from the host yet? Until it has, this screen keeps
   // asking for its state — see the subscribe block below.
   const syncedRef = useRef(false);
@@ -366,6 +369,7 @@ function GameInner() {
   }, [pin]);
 
   function resetAnswer() {
+    pendingAnswerRef.current = null;
     setPicked([]);
     setSent(false);
     setCorrect([]);
@@ -418,7 +422,7 @@ function GameInner() {
     if (sent || choices.length === 0) return;
     setSent(true);
     setPicked(choices);
-    hostSendRef.current("answer", {
+    const payload = {
       name,
       choices,
       // Which question of the sheet this answers. Without it the host cannot
@@ -427,8 +431,24 @@ function GameInner() {
       // The flashcard battle still reads a single number.
       choice: choices[0],
       acc: accountRef.current || undefined,
-    });
+    };
+    pendingAnswerRef.current = { q: payload.q, payload };
+    hostSendRef.current("answer", payload);
   }
+
+  // One lost HTTP answer used to leave the seat on "Svaret är registrerat!"
+  // for the whole match: a race has no clock-driven reveal to rescue it. Retry
+  // until the question leaves the screen; the host drops duplicates.
+  useEffect(() => {
+    if (!sent) return;
+    const iv = setInterval(() => {
+      const pending = pendingAnswerRef.current;
+      if (!pending) return;
+      if (phaseRef.current !== "question" || questionRef.current?.index !== pending.q) return;
+      hostSendRef.current("answer", pending.payload);
+    }, 3000);
+    return () => clearInterval(iv);
+  }, [sent, question?.index]);
 
   /** Send a raid or a purchase to the host. The host decides if it works. */
   function heistAction(action: HeistAction) {
