@@ -124,8 +124,11 @@ export function Net({
             color: metas[0]?.color ?? "#ff3b3b",
             joined: metas[0]?.joined ?? 0,
           }));
-        for (const [id, r] of Array.from(game.remotes.entries()))
-          if (!game.roster.some((x) => x.id === r.owner)) game.remotes.delete(id);
+        // Only prune against a roster that is actually there: a presence blink
+        // used to empty the room and leave a racer alone with "av 1".
+        if (game.roster.length)
+          for (const [id, r] of Array.from(game.remotes.entries()))
+            if (!game.roster.some((x) => x.id === r.owner)) game.remotes.delete(id);
 
         if (pendingSync && fromHost(pendingSync.by)) {
           const p = pendingSync;

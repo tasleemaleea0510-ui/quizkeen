@@ -104,10 +104,16 @@ function sendIntervalMs(players: number): number {
   if (players <= 2) return 100; // ~20 delivered events a second
   if (players <= 4) return 150; // ~80
   if (players <= 8) return 250; // ~220
-  return 400;
+  if (players <= 16) return 700;
+  if (players <= 30) return 1500;
+  // A whole class cannot stream positions: 50 runners at 400 ms is 125 sends
+  // and ~6 000 deliveries a second, which Supabase answers by closing the
+  // channel — the lobby then loses `start` too. Past 30, every phone runs its
+  // own race and the waiting room stays a roster.
+  return Number.POSITIVE_INFINITY;
 }
 
-export default function LobbyGame({ pin, username }: { pin: string; username: string }) {
+export default function LobbyGame({ pin, username, roomSize }: { pin: string; username: string; roomSize: number }) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -338,7 +344,10 @@ export default function LobbyGame({ pin, username }: { pin: string; username: st
             const movedX = Math.abs(this.player.x - this.lastSent.x);
             const movedY = Math.abs(this.player.y - this.lastSent.y);
             if (movedX < 1.5 && movedY < 1.5 && now - this.lastSent.at < 1500) return;
-            this.nextSendAt = now + sendIntervalMs(Object.keys(this.others).length + 1);
+            // roomSize comes from presence, not from received packets: in a
+            // room too big to stream, nobody receives anybody and counting
+            // peers would wrongly look like a two-player room.
+            this.nextSendAt = now + sendIntervalMs(Math.max(roomSize, Object.keys(this.others).length + 1));
             this.lastSent = { x: this.player.x, y: this.player.y, at: now };
             this.progress[username] = this.player.x;
             window.dispatchEvent(

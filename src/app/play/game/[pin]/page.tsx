@@ -81,6 +81,9 @@ function GameInner() {
   // clock is what stops the match.
   const [race, setRace] = useState<{ minutes: number; endsAt: number; length: number; windowSec?: number } | null>(null);
   const raceListRef = useRef<RaceQuestion[] | null>(null);
+  // The match clock of the sheet we already hold. A rebroadcast (the host
+  // repeats it for late phones) must not kick a player back to "waiting".
+  const raceEndsRef = useRef(0);
   const [lap, setLap] = useState(1);
   const [endStats, setEndStats] = useState<EndStat[] | null>(null);
   // The live board: points and per-seat progress for the whole room, so a phone
@@ -135,7 +138,11 @@ function GameInner() {
 
     game.on("broadcast", { event: "question" }, (msg) => {
       syncedRef.current = true;
-      setQuestion(msg.payload as Question);
+      const p = msg.payload as Question;
+      // The host repeats the open question so a phone that joined a second
+      // late still gets it. A repeat must not wipe the answer already sent.
+      if (phaseRef.current === "question" && questionRef.current?.index === p.index) return;
+      setQuestion(p);
       // A chest overlay from the previous question must not sit on top of the
       // next one while the host is already reading it out.
       setChestReveal(null);
@@ -170,16 +177,18 @@ function GameInner() {
     game.on("broadcast", { event: "match" }, (msg) => {
       const p = msg.payload as { mode?: string; minutes: number; endsAt: number; windowSec?: number; questions: RaceQuestion[] };
       if (!Array.isArray(p?.questions) || p.questions.length === 0) return;
-      raceListRef.current = p.questions;
       syncedRef.current = true;
+      // Already racing on this same sheet: keep the seat where it is.
+      if (raceEndsRef.current === (p.endsAt ?? 0) && raceListRef.current) return;
+      raceListRef.current = p.questions;
+      raceEndsRef.current = p.endsAt ?? 0;
       setRace({ minutes: p.minutes ?? 5, endsAt: p.endsAt ?? Date.now(), length: p.questions.length, windowSec: p.windowSec });
       continueSentRef.current = false;
       setContinuing(false);
       setPhase("waiting");
     });
 
-    game.on("broadcast", { event: "pace" }, (msg) => {
-      const p = msg.payload as {
+    const handlePace = (p: {
         to?: string;
         kind: "question" | "reveal";
         r?: number;
@@ -188,7 +197,7 @@ function GameInner() {
         scores?: Record<string, number>;
         streak?: number;
         windowEndsAt?: number;
-      };
+      }) => {
       if (!p || p.to !== name) return;
       syncedRef.current = true;
       const list = raceListRef.current;
@@ -214,6 +223,13 @@ function GameInner() {
         }
         setPhase("reveal");
       }
+    };
+
+    // The host batches every seat's question/reveal into one packet; the
+    // legacy single-seat event still works for an older tab.
+    game.on("broadcast", { event: "pace" }, (msg) => handlePace(msg.payload as Parameters<typeof handlePace>[0]));
+    game.on("broadcast", { event: "paces" }, (msg) => {
+      if (Array.isArray(msg.payload)) for (const one of msg.payload) handlePace(one);
     });
 
     game.on("broadcast", { event: "end" }, (msg) => {
@@ -255,6 +271,9 @@ function GameInner() {
       const p = msg.payload as any;
       syncedRef.current = true;
       if (p.kind === "question") {
+        // The host repeats the open question; a repeat must not clear what this
+        // seat has already picked and sent.
+        if (phaseRef.current === "question" && questionRef.current?.index === p.index) return;
         setQuestion({ index: p.index, text: p.text, options: p.options, correctCount: p.correctCount });
         setChestReveal(null);
         resetAnswer();
@@ -287,33 +306,36 @@ function GameInner() {
     // packet raced the host's own join, the seat sat on "Väntar på
     // spelledaren…" for the whole match. Ask again, a few times, until something
     // arrives, then stop bothering the host.
-    let syncTimer: ReturnType<typeof setInterval> | null = null;
+    // A missed first question is one lost packet; fifty phones asking for it
+    // every 1.5 s at once is a broadcast storm that gets the channel rate-
+    // limited, which is exactly how a whole class ends up staring at
+    // "Väntar på spelledaren…". Ask a handful of times, jittered, and let the
+    // host's own repeat of the open question close the gap.
+    let syncTimer: ReturnType<typeof setTimeout> | null = null;
     let syncTries = 0;
     const askForState = () => {
       if (syncedRef.current) {
-        if (syncTimer) clearInterval(syncTimer);
+        if (syncTimer) clearTimeout(syncTimer);
         syncTimer = null;
         return;
       }
       syncTries += 1;
       // The name rides along, so a race seat gets its own place back.
       game.send({ type: "broadcast", event: "sync", payload: { name } });
-      if (syncTries >= 8 && syncTimer) {
-        clearInterval(syncTimer);
-        syncTimer = null;
-      }
+      if (syncTries >= 5) return;
+      syncTimer = setTimeout(askForState, 1400 + Math.random() * 2200 + syncTries * 500);
     };
 
     game.subscribe((status: string) => {
       if (status !== "SUBSCRIBED") return;
       syncedRef.current = false;
-      askForState();
-      if (!syncTimer) syncTimer = setInterval(askForState, 1500);
+      if (syncTimer) clearTimeout(syncTimer);
+      syncTimer = setTimeout(askForState, 250 + Math.random() * 1600);
     });
 
     gameRef.current = game;
     return () => {
-      if (syncTimer) clearInterval(syncTimer);
+      if (syncTimer) clearTimeout(syncTimer);
       supabase.removeChannel(game);
     };
   }, [pin]);

@@ -3,7 +3,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { KartModel, newRig } from "./KartModel";
 import { BOOST_PADS, ITEM_BOXES, LAPS, N, ROAD_W, gridSlot, lapProgress, nearest, S, yawAt, WALL } from "./track";
-import { addShot, applyZap, game, isInvincible, playerId, pushFeed, standings } from "./store";
+import { addShot, answerItemQuiz, applyZap, game, isInvincible, playerId, pushFeed, standings, startItemQuiz } from "./store";
 import { ITEMS, rollItem } from "./items";
 import { localFx } from "./Net";
 import { beep, setEngine } from "./audio";
@@ -138,6 +138,8 @@ export function Player({ localRef }: { localRef: React.MutableRefObject<{ x: num
     }
     const now = performance.now();
     const k = game.keys;
+    // A power-up question left unanswered for too long is a wrong answer.
+    if (game.itemQuiz && now > game.itemQuiz.until) answerItemQuiz(-1, now);
 
     if (game.phase === "countdown") {
       const left = Math.ceil((game.countdownEnd - now) / 1000);
@@ -162,7 +164,11 @@ export function Player({ localRef }: { localRef: React.MutableRefObject<{ x: num
     const down = canDrive && (k.has("ArrowDown") || k.has("KeyS"));
     let steer = spinning ? 0 : (k.has("ArrowLeft") || k.has("KeyA") ? 1 : 0) - (k.has("ArrowRight") || k.has("KeyD") ? 1 : 0);
     const driftKey = canDrive && !rocket && (k.has("Space") || k.has("ShiftLeft"));
-    const itemKey = game.phase === "racing" && !spinning && (k.has("KeyE") || k.has("KeyX") || k.has("Enter"));
+    const itemKey =
+      game.phase === "racing" &&
+      !spinning &&
+      !game.itemQuiz &&
+      (k.has("KeyE") || k.has("KeyX") || k.has("Enter"));
 
     const near = nearest(s.x, s.z, s.idx);
     const off = near.d > ROAD_W + 1.3;
@@ -171,6 +177,8 @@ export function Player({ localRef }: { localRef: React.MutableRefObject<{ x: num
     if (star) max += 6;
     if (game.ghostUntil > now) max += 4;
     if (zapped) max *= 0.62;
+    // A wrong power-up answer is felt on the road, not just in the HUD.
+    if (game.slowUntil > now) max *= 0.45;
     if (rocket) max = 48;
 
     if (rocket) {
@@ -291,6 +299,8 @@ export function Player({ localRef }: { localRef: React.MutableRefObject<{ x: num
           game.item = it;
           game.itemUses = ITEMS[it].uses;
           game.rolling = now + 900;
+          // You do not get to use it until you answer for it.
+          startItemQuiz(it, now);
           if (b.golden) pushFeed(`✨ Gyllene låda! Du fick ${ITEMS[it].emoji} ${ITEMS[it].name}`);
           beep(b.golden ? 1320 : 990, 0.12, "square", 0.08);
         }

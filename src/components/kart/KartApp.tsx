@@ -60,6 +60,7 @@ export default function KartApp() {
       // earliest *racer* in the room, so a pupil who idled on /kart before
       // typing a code must not outrank a host who has been waiting in it.
       game.joined = Date.now();
+      game.hostCache = "";
       setRoom(wanted.toUpperCase());
       setCode(wanted.toUpperCase());
     }
@@ -80,6 +81,7 @@ export default function KartApp() {
     game.phase = "grid";
     game.training = training;
     game.joined = Date.now();
+    game.hostCache = "";
     const url = new URL(window.location.href);
     url.searchParams.set("room", roomCode);
     window.history.replaceState(null, "", url);

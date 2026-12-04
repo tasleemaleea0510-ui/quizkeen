@@ -218,6 +218,39 @@
   height: 4.6rem;
 }
 
+/* On a tablet the throttle sits under the speed readout, so lift the readout
+ * above the touch row instead of drawing 51 km/h on top of the GAS button. */
+@media (hover: none), (pointer: coarse) {
+  .kart-root .speed-block {
+    bottom: 7rem;
+  }
+}
+
+/* A 320 px phone is narrower than the top bar's three chips at full size; the
+ * placement chip was the one that fell off the edge. */
+@media (max-width: 380px) {
+  .kart-root .hud-top {
+    gap: 0.25rem;
+    padding: 0.5rem;
+  }
+  .kart-root .hud-top .hud-chip {
+    padding: 0.35rem 0.5rem;
+    border-radius: 0.8rem;
+  }
+  .kart-root .hud-top .hud-big {
+    font-size: 1.5rem;
+  }
+  .kart-root .hud-top .hud-place {
+    font-size: 1.9rem;
+  }
+  .kart-root .hud-top .hud-room {
+    font-size: 0.65rem;
+  }
+  .kart-root .hud-top .hud-label {
+    font-size: 0.56rem;
+  }
+}
+
 /* Touch controls are for anything you drive with a thumb: phones and school
  * iPads, which are 768–1024 CSS px wide and have no keyboard — hiding the row
  * at `md` left them with no way to steer. A fine pointer with hover (a mouse)
@@ -241,19 +274,18 @@
     padding-left: 0.5rem;
     padding-right: 0.5rem;
   }
-  .kart-root .touch-btn {
-    width: 2.9rem;
-    height: 2.9rem;
-    font-size: 0.85rem;
+  .kart-root .touch-btn,
+  .kart-root .touch-small {
+    width: 2.75rem;
+    height: 2.75rem;
+    font-size: 0.8rem;
   }
   .kart-root .touch-small {
-    width: 2.5rem;
-    height: 2.5rem;
     font-size: 0.58rem;
   }
   .kart-root .touch-gas {
-    width: 3.5rem;
-    height: 3.5rem;
+    width: 3.25rem;
+    height: 3.25rem;
   }
 }
 

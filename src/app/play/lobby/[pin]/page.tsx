@@ -209,7 +209,7 @@ function LobbyInner() {
       </div>
 
       <div className="mt-8">
-        <LobbyGame pin={pin} username={name} />
+        <LobbyGame pin={pin} username={name} roomSize={Math.max(1, players.length)} />
       </div>
 
       <Card className="mt-8">

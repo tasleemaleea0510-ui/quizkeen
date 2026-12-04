@@ -146,6 +146,14 @@ export default function HostPage() {
   const qStartRef = useRef<Record<string, number>>({});
   const progressRef = useRef<Record<string, PacedProgress>>({});
   const progressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // When the last match sheet went out. A room of phones asking for it at the
+  // same time must not turn one sheet into fifty broadcasts.
+  const lastMatchAtRef = useRef(0);
+  // Pending per-seat question/reveal messages. A broadcast is delivered to
+  // every subscriber, so fifty individual pace packets cost fifty deliveries
+  // each — one batched packet every 120 ms costs one round instead.
+  const paceQueueRef = useRef<Record<string, unknown>[]>([]);
+  const paceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [endStats, setEndStats] = useState<EndStat[] | null>(null);
 
   const supabaseRef = useRef(createClient());
@@ -258,24 +266,30 @@ export default function HostPage() {
     // count the same seconds from the same endsAt stamp.
     const windowEndsAt = Date.now() + windowSecondsRef.current * 1000;
     windowsRef.current[name] = windowEndsAt;
-    safeSend(game, {
-      type: "broadcast", event: "pace",
-      payload: {
-        to: name, kind: "reveal", r: q, lap: lapOf(q, len),
-        correctIndexes: real?.correctIndexes ?? [],
-        scores: { [name]: scoresRef.current[name] ?? 0 },
-        streak: streaksRef.current[name] ?? 0,
-        windowEndsAt,
-      },
+    queuePace({
+      to: name, kind: "reveal", r: q, lap: lapOf(q, len),
+      correctIndexes: real?.correctIndexes ?? [],
+      scores: { [name]: scoresRef.current[name] ?? 0 },
+      streak: streaksRef.current[name] ?? 0,
+      windowEndsAt,
     });
       return;
     }
     // The next question's speed bonus starts when the seat actually sees it.
     qStartRef.current[name] = Date.now();
-    safeSend(game, {
-      type: "broadcast", event: "pace",
-      payload: { to: name, kind: "question", r: q, lap: lapOf(q, len) },
-    });
+    queuePace({ to: name, kind: "question", r: q, lap: lapOf(q, len) });
+  }
+
+  /** Send the seats their messages together, a few times a second at most. */
+  function queuePace(payload: Record<string, unknown>) {
+    paceQueueRef.current.push(payload);
+    if (paceTimerRef.current) return;
+    paceTimerRef.current = setTimeout(() => {
+      paceTimerRef.current = null;
+      const list = paceQueueRef.current;
+      paceQueueRef.current = [];
+      if (list.length) broadcast("paces", list);
+    }, 120);
   }
 
   /** Score one answered question for one seat, right now, silently. */
@@ -479,10 +493,9 @@ export default function HostPage() {
       const who = (msg?.payload as { name?: string } | null)?.name;
       const race = raceRef.current;
       if (race && who && phaseRef.current === "live") {
-        safeSend(game, {
-          type: "broadcast", event: "match",
-          payload: { mode: modeRef.current, minutes: matchMinutesRef.current, endsAt: matchEndsAtRef.current, windowSec: windowSecondsRef.current, questions: race.list },
-        });
+        // The room already repeats the sheet every few seconds; answering every
+        // sync with another full copy would undo that saving.
+        if (Date.now() - lastMatchAtRef.current > 600) publishMatch();
         if (progressRef.current) safeSend(game, { type: "broadcast", event: "progress", payload: progressRef.current });
         // A race seat is anyone on the sheet: the heist modes also need a seat
         // in the economy, a classic race does not.
@@ -493,26 +506,7 @@ export default function HostPage() {
         }
       }
       if (!qz) return;
-      const ph = phaseRef.current;
-      const i = qIndexRef.current;
-      const q = qz.questions[i];
-      if (!q) return;
-      if (ph === "question") {
-        safeSend(gameRef.current, {
-          type: "broadcast", event: "state",
-          payload: { kind: "question", index: i, text: q.text, options: q.options, correctCount: q.correctIndexes.length },
-        });
-      } else if (ph === "reveal") {
-        safeSend(gameRef.current, {
-          type: "broadcast", event: "state",
-          payload: { kind: "reveal", index: i, text: q.text, options: q.options, correctIndexes: q.correctIndexes, scores: scoresRef.current, streaks: streaksRef.current, windowEndsAt: classicWindowRef.current },
-        });
-      } else if (ph === "end") {
-        safeSend(gameRef.current, {
-          type: "broadcast", event: "state",
-          payload: { kind: "end", scores: scoresRef.current },
-        });
-      }
+      sendCurrentState();
     });
     game.subscribe();
     gameRef.current = game;
@@ -549,6 +543,52 @@ export default function HostPage() {
     safeSend(gameRef.current, { type: "broadcast", event, payload });
   }
 
+  /**
+   * The phase as it stands, addressed to the room. Used both to answer a
+   * latecomer's `sync` and to repeat the open question every few seconds:
+   * a phone that loaded the game page after the one-shot broadcast (school
+   * wifi, fifty of them at once) would otherwise sit on "Väntar på
+   * spelledaren…" for the whole question. Repeats are safe — the guest
+   * ignores a question it already has open or answered.
+   */
+  function sendCurrentState() {
+    const qz = quizRef.current;
+    const ph = phaseRef.current;
+    const i = qIndexRef.current;
+    const q = qz?.questions[i];
+    if (!q) return;
+    if (ph === "question") {
+      safeSend(gameRef.current, {
+        type: "broadcast", event: "state",
+        payload: { kind: "question", index: i, text: q.text, options: q.options, correctCount: q.correctIndexes.length },
+      });
+    } else if (ph === "reveal") {
+      safeSend(gameRef.current, {
+        type: "broadcast", event: "state",
+        payload: { kind: "reveal", index: i, text: q.text, options: q.options, correctIndexes: q.correctIndexes, scores: scoresRef.current, streaks: streaksRef.current, windowEndsAt: classicWindowRef.current },
+      });
+    } else if (ph === "end") {
+      safeSend(gameRef.current, {
+        type: "broadcast", event: "state",
+        payload: { kind: "end", scores: scoresRef.current },
+      });
+    }
+  }
+
+  /** The race sheet and its clock, repeated for phones that joined after it. */
+  function publishMatch() {
+    const race = raceRef.current;
+    if (!race) return;
+    lastMatchAtRef.current = Date.now();
+    broadcast("match", {
+      mode: modeRef.current,
+      minutes: matchMinutesRef.current,
+      endsAt: matchEndsAtRef.current,
+      windowSec: windowSecondsRef.current,
+      questions: race.list,
+    });
+  }
+
   function sendQuestion(i: number) {
     if (!quiz) return;
     const q = quiz.questions[i];
@@ -572,6 +612,19 @@ export default function HostPage() {
     broadcast("question", { index: i, text: q.text, options: q.options, correctCount: q.correctIndexes.length });
     phaseRef.current = "question";
     setPhase("question");
+  }
+
+  /**
+   * Tell the lobby to open the game screen. Repeated: the waiting room of a
+   * full class is the busiest channel in the app (positions, presence, 50
+   * phones), and a single lost `start` used to leave half the class behind.
+   */
+  function announceStart(chosen: ModeId) {
+    for (const ms of [0, 600, 1600, 3200]) {
+      setTimeout(() => {
+        safeSend(lobbyRef.current, { type: "broadcast", event: "start", payload: { mode: chosen } });
+      }, ms);
+    }
   }
 
   function startGame() {
@@ -619,8 +672,8 @@ export default function HostPage() {
       // Send the room to its game screen. This branch used to return before the
       // lobby was told to start, so a self-paced match began with every player
       // still sitting in the waiting room, waiting for a question that never came.
-      safeSend(lobbyRef.current, { type: "broadcast", event: "start", payload: { mode: chosen } });
-      broadcast("match", { mode: chosen, minutes, endsAt, windowSec: windowSecondsRef.current, questions: list });
+      announceStart(chosen);
+      publishMatch();
       // ── Pace the room ────────────────────────────────────────────────────
       // Everyone is being sent to the game screen right now, so nobody's
       // channel is listening yet: the sheet above, and any question sent in the
@@ -630,18 +683,22 @@ export default function HostPage() {
       // each seat its first question; seats that arrive later ask for
       // themselves with `sync`.
       const seats = [...players];
-      setTimeout(() => {
-        seats.forEach((seat) => {
+      // Spread the first pacing over a few seconds. Fifty paced seats fired in
+      // one tick is fifty broadcasts (and 2 500 deliveries) at once — enough to
+      // get the room's channel rate-limited on the very first question. A
+      // phone that is still connecting asks for its own state anyway.
+      seats.forEach((seat, i) => {
+        setTimeout(() => {
           if (paceRef.current[seat] !== undefined) return;
           if (heistRef.current && !heistRef.current.players[seat]) return;
           sendPace(seat);
-        });
-      }, 1500);
+        }, 1200 + i * 80 + Math.random() * 200);
+      });
       phaseRef.current = "live";
       setPhase("live");
       return;
     }
-    safeSend(lobbyRef.current, { type: "broadcast", event: "start", payload: { mode: chosen } });
+    announceStart(chosen);
     setQIndex(0);
     questionStartTimerRef.current = setTimeout(() => {
       questionStartTimerRef.current = null;
@@ -718,6 +775,25 @@ export default function HostPage() {
       if (phaseRef.current === "live") finish();
     };
   });
+
+  // Repeat the open question/reveal while it is open. One packet every three
+  // seconds is cheap; a phone that missed the one-shot broadcast is the whole
+  // difference between a working quiz and fifty pupils staring at a spinner.
+  useEffect(() => {
+    if (phase !== "question" && phase !== "reveal") return;
+    const iv = setInterval(sendCurrentState, 3000);
+    return () => clearInterval(iv);
+  }, [phase, qIndex]);
+
+  // Same for the race sheet: late seats and a dropped first broadcast are
+  // both healed by a repeat every few seconds.
+  useEffect(() => {
+    if (phase !== "live") return;
+    const iv = setInterval(() => {
+      if (phaseRef.current === "live") publishMatch();
+    }, 4000);
+    return () => clearInterval(iv);
+  }, [phase]);
 
   // The window sweeper: when a race seat's fifteen seconds run out without a
   // Fortsätt tap — phone asleep, pocket, walked away — the host advances that

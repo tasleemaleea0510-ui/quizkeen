@@ -1,5 +1,6 @@
 import type { ItemId } from "./items";
 import { ITEMS } from "./items";
+import { rollQuestion, type KartQuestion } from "./quiz";
 
 export type Phase = "grid" | "countdown" | "racing" | "finished";
 
@@ -60,6 +61,10 @@ export const game = {
   speed: 0,
   item: null as null | ItemId,
   itemUses: 0,
+  /** The question a just-opened power-up asks before it may be used. */
+  itemQuiz: null as null | { q: KartQuestion; until: number; item: ItemId },
+  /** A wrong answer costs this many milliseconds of top speed. */
+  slowUntil: 0,
   rolling: 0, // item roulette end time
   finishTime: 0,
   driftLevel: 0,
@@ -87,6 +92,8 @@ export const game = {
   x: 0,
   z: 0,
   roster: [] as { id: string; name: string; kart: string; color: string; joined: number }[],
+  /** Last host we actually saw, so a presence blink does not make us host. */
+  hostCache: "",
   remotes: new Map<string, RemoteState>(),
   bots: new Map<string, Bot>(),
   hazards: new Map<string, Hazard>(),
@@ -106,7 +113,14 @@ export function pushFeed(text: string) {
 export function hostId() {
   const all = [{ id: playerId, joined: game.joined }, ...game.roster];
   all.sort((a, b) => a.joined - b.joined || a.id.localeCompare(b.id));
-  return all[0]!.id;
+  const best = all[0]!.id;
+  // Presence can drop to nothing for a moment. Forgetting the host then would
+  // make every client believe it hosts, spawn its own bot field and drop the
+  // real room's racers, so the last host we saw outlives an empty presence. Only
+  // an actual roster may replace it.
+  if (game.roster.length) game.hostCache = best;
+  else if (game.hostCache) return game.hostCache;
+  return best;
 }
 export function isHost() {
   return hostId() === playerId;
@@ -154,6 +168,7 @@ export function applyZap(by: string) {
       game.spinUntil = now + 900;
       game.item = null;
       game.itemUses = 0;
+      game.itemQuiz = null;
     }
   }
   for (const b of Array.from(game.bots.values())) {
@@ -189,6 +204,7 @@ export function joinRace(elapsedMs: number, botCount: number) {
 /** Back to the lobby without a reload picking up the old race. */
 export function leaveRace() {
   game.phase = "grid";
+  game.hostCache = "";
   game.finishTime = 0;
   game.progress = 0;
   game.lap = 0;
@@ -196,6 +212,8 @@ export function leaveRace() {
   game.hazards.clear();
   game.shots = [];
   game.feed = [];
+  game.itemQuiz = null;
+  game.slowUntil = 0;
 }
 
 /** Best finish on a track, in this browser. Records stay local on purpose. */
@@ -233,6 +251,8 @@ export function beginCountdown(botCount: number) {
   game.finishTime = 0;
   game.item = null;
   game.itemUses = 0;
+  game.itemQuiz = null;
+  game.slowUntil = 0;
   game.boost = 0;
   game.spinUntil = game.starUntil = game.rocketUntil = game.shieldUntil = game.zapUntil = game.goldenUntil = game.ghostUntil = 0;
   game.hazards.clear();
@@ -276,3 +296,30 @@ export function formatTime(ms: number) {
 }
 
 export const itemEmoji = (id: ItemId | null) => (id ? ITEMS[id].emoji : "");
+
+/** A box just gave you an item: ask the question that unlocks it. */
+export function startItemQuiz(item: ItemId, now: number) {
+  game.itemQuiz = { q: rollQuestion(), until: now + 9000, item };
+}
+
+/**
+ * Answer the power-up's question. A right answer unlocks the item in hand; a
+ * wrong one (or the clock running out, `pick < 0`) throws the item away and
+ * caps your speed for a couple of seconds. Returns what happened so the HUD
+ * can sound the right cue.
+ */
+export function answerItemQuiz(pick: number, now = performance.now()): "right" | "wrong" | null {
+  const quiz = game.itemQuiz;
+  if (!quiz) return null;
+  game.itemQuiz = null;
+  const what = `${ITEMS[quiz.item].emoji} ${ITEMS[quiz.item].name}`;
+  if (pick === quiz.q.answer) {
+    pushFeed(`✅ Rätt svar! ${what} är laddat — tryck E.`);
+    return "right";
+  }
+  game.item = null;
+  game.itemUses = 0;
+  game.slowUntil = now + 2600;
+  pushFeed(pick < 0 ? `⏱️ Inget svar — ${what} försvann, och du tappar fart.` : `❌ Fel svar — ${what} försvann, och du tappar fart.`);
+  return "wrong";
+}

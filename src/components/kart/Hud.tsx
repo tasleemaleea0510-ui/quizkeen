@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "./ui";
 import { LAPS } from "./track";
 import {
+  answerItemQuiz,
   beginCountdown,
   bestTimeFor,
   formatTime,
@@ -16,7 +17,7 @@ import {
 } from "./store";
 import { ITEMS, type ItemId } from "./items";
 import { MAX_RACERS } from "./track";
-import { initAudio, isMuted, setMuted } from "./audio";
+import { beep, initAudio, isMuted, setMuted } from "./audio";
 
 const ROULETTE = Object.keys(ITEMS) as ItemId[];
 
@@ -63,6 +64,8 @@ export function Hud({ room, mapName, mapId }: { room: string; mapName: string; m
   const kmh = Math.round(Math.abs(game.speed) * 4.2);
   const cd = Math.ceil((game.countdownEnd - now) / 1000);
   const time = game.phase === "racing" ? now - game.raceStart : game.phase === "finished" ? game.finishTime : 0;
+  const quiz = game.itemQuiz;
+  const quizLeft = quiz ? Math.max(0, Math.ceil((quiz.until - now) / 1000)) : 0;
 
   useEffect(() => {
     setBest(bestTimeFor(mapId));
@@ -109,7 +112,7 @@ export function Hud({ room, mapName, mapId }: { room: string; mapName: string; m
   return (
     <div className="pointer-events-none absolute inset-0 z-10 select-none">
       {/* Top bar */}
-      <div className="flex items-start justify-between gap-2 p-4">
+      <div className="hud-top flex items-start justify-between gap-2 p-4">
         <div className="hud-chip">
           <div className="hud-label">Varv</div>
           <div className="hud-big">
@@ -161,12 +164,12 @@ export function Hud({ room, mapName, mapId }: { room: string; mapName: string; m
           {game.item ? (game.rolling > now ? itemEmoji(ROULETTE[Math.floor(now / 80) % ROULETTE.length]!) : itemEmoji(game.item)) : game.goldenUntil > now ? "👑" : ""}
         </div>
         <div className="hud-label max-w-32 text-center">
-          {game.item && game.rolling <= now ? <><b>{ITEMS[game.item].name}</b>{game.itemUses > 1 ? ` ×${game.itemUses}` : ""}<br />Tryck E</> : game.goldenUntil > now ? "Spamma E!" : "Item"}
+          {game.item && game.itemQuiz ? <><b>{ITEMS[game.item].name}</b><br />Svara!</> : game.item && game.rolling <= now ? <><b>{ITEMS[game.item].name}</b>{game.itemUses > 1 ? ` ×${game.itemUses}` : ""}<br />Tryck E</> : game.goldenUntil > now ? "Spamma E!" : "Item"}
         </div>
       </div>
 
       {/* Speed + drift */}
-      <div className="absolute bottom-6 right-6 hidden text-right md:block">
+      <div className="speed-block absolute bottom-6 right-6 hidden text-right md:block">
         <div className="hud-speed tabular-nums">{kmh}</div>
         <div className="hud-label">km/h {game.boost > 0 ? "· BOOST!" : game.offroad ? "· offroad" : ""}</div>
         {game.driftLevel > 0 && <div className={`drift-pill drift-${game.driftLevel}`}>{game.driftLevel === 2 ? "SUPERDRIFT" : "DRIFT"}</div>}
@@ -249,6 +252,39 @@ export function Hud({ room, mapName, mapId }: { room: string; mapName: string; m
             {host && (
               <Button variant="race" size="lg" className="mt-4" onClick={start}>Kör igen</Button>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* A power-up asks before it lets you use it. */}
+      {quiz && (
+        <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-[2px]">
+          <div className="panel w-full max-w-md">
+            <div className="flex items-center justify-between gap-2">
+              <div className="hud-label">
+                {ITEMS[quiz.item].emoji} {ITEMS[quiz.item].name} · svara för att låsa upp
+              </div>
+              <div className="rounded-full bg-white/10 px-2 py-0.5 text-xs font-extrabold tabular-nums">{quizLeft} s</div>
+            </div>
+            <div className="panel-title mt-2 text-balance">{quiz.q.text}</div>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              {quiz.q.options.map((opt, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => {
+                    const result = answerItemQuiz(i);
+                    beep(result === "right" ? 880 : 160, 0.25, result === "right" ? "triangle" : "sawtooth", 0.1);
+                  }}
+                  className="rounded-xl border border-white/15 bg-white/[0.06] px-3 py-2.5 text-left text-sm font-bold text-white transition hover:border-white/40 hover:bg-white/[0.12]"
+                >
+                  {opt}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-[11px] font-semibold text-slate-400">
+              Rätt svar låser upp föremålet. Fel svar (eller ingen svar) tar det och saktar ner dig.
+            </p>
           </div>
         </div>
       )}
