@@ -140,6 +140,8 @@ export function Player({ localRef }: { localRef: React.MutableRefObject<{ x: num
     const k = game.keys;
     // A power-up question left unanswered for too long is a wrong answer.
     if (game.itemQuiz && now > game.itemQuiz.until) answerItemQuiz(-1, now);
+    // The result screen must not open with a power-up question over it.
+    if (game.phase === "finished" && game.itemQuiz) game.itemQuiz = null;
 
     if (game.phase === "countdown") {
       const left = Math.ceil((game.countdownEnd - now) / 1000);

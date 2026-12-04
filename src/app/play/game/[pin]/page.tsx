@@ -124,6 +124,9 @@ function GameInner() {
 
   const supabaseRef = useRef(createClient());
   const gameRef = useRef<any>(null);
+  // Answers, syncs and heist actions go to the host alone over HTTP, so fifty
+  // pupils cost fifty messages instead of 2 500 room-wide deliveries.
+  const hostSendRef = useRef<(event: string, payload: unknown) => void>(() => {});
   const accountRef = useRef("");
 
   useEffect(() => {
@@ -135,6 +138,18 @@ function GameInner() {
   useEffect(() => {
     const supabase = supabaseRef.current;
     const game = supabase.channel(`game-${pin}`);
+    const inbox = supabase.channel(`in-${pin}`);
+    // No subscription on the inbox: httpSend sends over REST and only the host
+    // (the sole subscriber) pays for receiving it.
+    const sendHost = (event: string, payload: unknown) => {
+      Promise.resolve(inbox.httpSend(event, payload)).catch((error) => {
+        // Retrying on the room channel would fan the packet out to every
+        // phone, which is the storm this route exists to avoid; the host's
+        // repeats heal a missed sync, and an answer is one question.
+        console.warn("[room] kunde inte nå värden", error);
+      });
+    };
+    hostSendRef.current = sendHost;
 
     game.on("broadcast", { event: "question" }, (msg) => {
       syncedRef.current = true;
@@ -205,6 +220,9 @@ function GameInner() {
       const r = p.r ?? 0;
       const q = list[r];
       if (!q) return;
+      // A repeated question for the one already on screen must not clear an
+      // answer that has already been sent.
+      if (p.kind === "question" && phaseRef.current === "question" && questionRef.current?.index === r) return;
       setQuestion({ index: r, text: q.text, options: q.options, correctCount: q.correctCount });
       setLap(p.lap ?? 1);
       if (p.kind === "question") {
@@ -272,8 +290,13 @@ function GameInner() {
       syncedRef.current = true;
       if (p.kind === "question") {
         // The host repeats the open question; a repeat must not clear what this
-        // seat has already picked and sent.
-        if (phaseRef.current === "question" && questionRef.current?.index === p.index) return;
+        // seat has already picked and sent, nor pull a seat that is reading the
+        // answer back to the question.
+        if (
+          questionRef.current?.index === p.index &&
+          (phaseRef.current === "question" || phaseRef.current === "reveal")
+        )
+          return;
         setQuestion({ index: p.index, text: p.text, options: p.options, correctCount: p.correctCount });
         setChestReveal(null);
         resetAnswer();
@@ -321,7 +344,7 @@ function GameInner() {
       }
       syncTries += 1;
       // The name rides along, so a race seat gets its own place back.
-      game.send({ type: "broadcast", event: "sync", payload: { name } });
+      sendHost("sync", { name });
       if (syncTries >= 5) return;
       syncTimer = setTimeout(askForState, 1400 + Math.random() * 2200 + syncTries * 500);
     };
@@ -336,7 +359,9 @@ function GameInner() {
     gameRef.current = game;
     return () => {
       if (syncTimer) clearTimeout(syncTimer);
+      hostSendRef.current = () => {};
       supabase.removeChannel(game);
+      supabase.removeChannel(inbox);
     };
   }, [pin]);
 
@@ -359,7 +384,7 @@ function GameInner() {
     if (continueSentRef.current) return;
     continueSentRef.current = true;
     setContinuing(true);
-    gameRef.current?.send({ type: "broadcast", event: "pace-next", payload: { name } });
+    hostSendRef.current("pace-next", { name });
   }
 
   // The action window is also the continue clock in a race: the same stamp
@@ -393,16 +418,12 @@ function GameInner() {
     if (sent || choices.length === 0) return;
     setSent(true);
     setPicked(choices);
-    gameRef.current?.send({
-      type: "broadcast",
-      event: "answer",
-      payload: {
-        name,
-        choices,
-        // The flashcard battle still reads a single number.
-        choice: choices[0],
-        acc: accountRef.current || undefined,
-      },
+    hostSendRef.current("answer", {
+      name,
+      choices,
+      // The flashcard battle still reads a single number.
+      choice: choices[0],
+      acc: accountRef.current || undefined,
     });
   }
 
@@ -411,7 +432,7 @@ function GameInner() {
     if (heistSending) return;
     setHeistNote(null);
     setHeistSending(true);
-    gameRef.current?.send({ type: "broadcast", event: "heist-action", payload: { name, action } });
+    hostSendRef.current("heist-action", { name, action });
     // If the host's tab is asleep there is no answer at all; un-stick the
     // buttons rather than leaving the panel spinning forever.
     setTimeout(() => setHeistSending(false), 3000);
@@ -601,7 +622,7 @@ function GameInner() {
                 </p>
                 <button
                   type="button"
-                  onClick={() => gameRef.current?.send({ type: "broadcast", event: "sync", payload: { name } })}
+                  onClick={() => hostSendRef.current("sync", { name })}
                   className="rounded-xl border border-white/15 bg-white/[0.06] px-4 py-2 text-sm font-semibold text-white transition-colors hover:border-white/30"
                 >
                   Hämta igen

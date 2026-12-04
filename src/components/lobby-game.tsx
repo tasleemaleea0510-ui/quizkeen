@@ -106,15 +106,15 @@ function sendIntervalMs(players: number): number {
   if (players <= 8) return 250; // ~220
   if (players <= 16) return 700;
   if (players <= 30) return 1500;
-  // A whole class cannot stream positions: 50 runners at 400 ms is 125 sends
-  // and ~6 000 deliveries a second, which Supabase answers by closing the
-  // channel — the lobby then loses `start` too. Past 30, every phone runs its
-  // own race and the waiting room stays a roster.
-  return Number.POSITIVE_INFINITY;
+  return 400;
 }
 
 export default function LobbyGame({ pin, username, roomSize }: { pin: string; username: string; roomSize: number }) {
   const ref = useRef<HTMLDivElement>(null);
+  // Read by the Phaser timer, which was created once and would otherwise keep
+  // the room size it saw on the first frame.
+  const roomRef = useRef(roomSize);
+  roomRef.current = roomSize;
 
   useEffect(() => {
     if (!ref.current) return;
@@ -340,6 +340,12 @@ export default function LobbyGame({ pin, username, roomSize }: { pin: string; us
           loop: true,
           callback: () => {
             const now = this.time.now;
+            // A whole class cannot stream positions: 50 runners would be ~6 000
+            // deliveries a second, and Supabase closes a channel that far over
+            // its budget — taking the host's `start` with it. Above 30 every
+            // phone runs its own race and the room stays a roster (checked per
+            // tick, so a class that shrinks gets its minigame back).
+            if (roomRef.current > 30) return;
             if (now < this.nextSendAt) return;
             const movedX = Math.abs(this.player.x - this.lastSent.x);
             const movedY = Math.abs(this.player.y - this.lastSent.y);

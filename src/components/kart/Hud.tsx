@@ -71,6 +71,14 @@ export function Hud({ room, mapName, mapId }: { room: string; mapName: string; m
     setBest(bestTimeFor(mapId));
   }, [mapId]);
 
+  // The question expires even if the frame loop is paused (a backgrounded
+  // phone), so a pending item is never left hanging past its clock.
+  useEffect(() => {
+    if (!quiz) return;
+    const t = setTimeout(() => answerItemQuiz(-1), Math.max(0, quiz.until - performance.now()));
+    return () => clearTimeout(t);
+  }, [quiz]);
+
   // A finish is recorded once per race, not on every 100 ms tick.
   useEffect(() => {
     if (game.phase !== "finished" || !game.finishTime || recorded.current === game.finishTime) return;
@@ -258,8 +266,8 @@ export function Hud({ room, mapName, mapId }: { room: string; mapName: string; m
 
       {/* A power-up asks before it lets you use it. */}
       {quiz && (
-        <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-[2px]">
-          <div className="panel w-full max-w-md">
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center px-3 pb-[4.5rem] md:pb-0">
+          <div className="panel pointer-events-auto max-h-[72vh] w-full max-w-lg overflow-y-auto">
             <div className="flex items-center justify-between gap-2">
               <div className="hud-label">
                 {ITEMS[quiz.item].emoji} {ITEMS[quiz.item].name} · svara för att låsa upp

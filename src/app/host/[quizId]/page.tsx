@@ -104,6 +104,7 @@ export default function HostPage() {
   // the game screen, so the presence list cannot be the yardstick for
   // "everyone has answered" — this frozen roster is.
   const [roster, setRoster] = useState<string[]>([]);
+  const rosterRef = useRef<string[]>([]);
   // Which economy the match runs. Classic is the plain quiz; the other three
   // add the heist layer, and the host picks before the game starts.
   const [mode, setMode] = useState<ModeId>("classic");
@@ -180,6 +181,7 @@ export default function HostPage() {
   const awardedRef = useRef(false);
 
   useEffect(() => { scoresRef.current = scores; }, [scores]);
+  useEffect(() => { rosterRef.current = roster; }, [roster]);
   useEffect(() => { phaseRef.current = phase; }, [phase]);
   useEffect(() => { qIndexRef.current = qIndex; }, [qIndex]);
   useEffect(() => { quizRef.current = quiz; }, [quiz]);
@@ -216,7 +218,7 @@ export default function HostPage() {
       // room from progress alone — it needs the points beside it. One extra
       // packet, throttled on the same timer as `progress`.
       broadcast("board", { scores: scoresRef.current, progress: progressRef.current });
-    }, 350);
+    }, 1500);
   }
 
   /** Move one seat from its window into the next question of its race. */
@@ -256,6 +258,9 @@ export default function HostPage() {
     if (h && !h.players[name]) return;
     const len = race.list.length;
     const q = paceRef.current[name] ?? 0;
+    // Remember that this seat has been paced, even before it answers, so the
+    // recovery sweeper does not hand it the same first question every 8 s.
+    paceRef.current[name] = q;
     if (betweenRef.current.has(name)) {
       // The seat answered: send back the question it just did, so the phone
       // can show what was right and open its own between-questions window.
@@ -289,7 +294,7 @@ export default function HostPage() {
       const list = paceQueueRef.current;
       paceQueueRef.current = [];
       if (list.length) broadcast("paces", list);
-    }, 120);
+    }, 1000);
   }
 
   /** Score one answered question for one seat, right now, silently. */
@@ -392,7 +397,11 @@ export default function HostPage() {
     lobbyRef.current = lobby;
 
     const game = supabase.channel(`game-${pin}`);
-    game.on("broadcast", { event: "answer" }, (msg) => {
+    // Messages from phones (answers, syncs, heist moves) arrive here and only
+    // here: guests send them over HTTP to this topic, which this one client
+    // subscribes to, so an answer costs two events instead of one per player.
+    const inbox = supabase.channel(`in-${pin}`);
+    inbox.on("broadcast", { event: "answer" }, (msg) => {
       const { name, choice, choices, acc, q } = msg.payload as {
         name: string;
         choice?: number;
@@ -424,7 +433,7 @@ export default function HostPage() {
     // A seat pressing Fortsätt between its own questions, or the window
     // sweeper doing it for a phone that pocketed itself. Idempotent: a
     // re-sent tap just hands the seat its current place back.
-    game.on("broadcast", { event: "pace-next" }, (msg) => {
+    inbox.on("broadcast", { event: "pace-next" }, (msg) => {
       const { name } = (msg.payload ?? {}) as { name?: string };
       if (!name || phaseRef.current !== "live") return;
       if (!heistRef.current?.players[name]) return;
@@ -432,7 +441,7 @@ export default function HostPage() {
     });
     // A player raiding, fortifying or saving. The host is the only authority on
     // the economy: the browser sends an intention, this decides the outcome.
-    game.on("broadcast", { event: "heist-action" }, (msg) => {
+    inbox.on("broadcast", { event: "heist-action" }, (msg) => {
       const { name, action } = (msg.payload ?? {}) as { name?: string; action?: HeistAction };
       const h = heistRef.current;
       if (!h || !name || !action) return;
@@ -483,7 +492,7 @@ export default function HostPage() {
       }
       publishHeist(result.state, result.feedback ? { to: name, text: result.feedback } : undefined);
     });
-    game.on("broadcast", { event: "sync" }, (msg: any) => {
+    inbox.on("broadcast", { event: "sync" }, (msg: any) => {
       const qz = quizRef.current;
       if (heistRef.current) {
         safeSend(game, { type: "broadcast", event: "heist", payload: heistRef.current });
@@ -508,6 +517,7 @@ export default function HostPage() {
       if (!qz) return;
       sendCurrentState();
     });
+    inbox.subscribe();
     game.subscribe();
     gameRef.current = game;
 
@@ -515,6 +525,7 @@ export default function HostPage() {
       disposed = true;
       supabase.removeChannel(lobby);
       supabase.removeChannel(game);
+      supabase.removeChannel(inbox);
     };
   }, [pin]);
 
@@ -610,6 +621,9 @@ export default function HostPage() {
     // Last question's chest should not still be hanging over the projector.
     setChestReveal(null);
     broadcast("question", { index: i, text: q.text, options: q.options, correctCount: q.correctIndexes.length });
+    // The repeat timer runs between renders and must not read the previous
+    // index, or it would re-open the question the room just left.
+    qIndexRef.current = i;
     phaseRef.current = "question";
     setPhase("question");
   }
@@ -781,7 +795,7 @@ export default function HostPage() {
   // difference between a working quiz and fifty pupils staring at a spinner.
   useEffect(() => {
     if (phase !== "question" && phase !== "reveal") return;
-    const iv = setInterval(sendCurrentState, 3000);
+    const iv = setInterval(sendCurrentState, 5000);
     return () => clearInterval(iv);
   }, [phase, qIndex]);
 
@@ -790,8 +804,16 @@ export default function HostPage() {
   useEffect(() => {
     if (phase !== "live") return;
     const iv = setInterval(() => {
-      if (phaseRef.current === "live") publishMatch();
-    }, 4000);
+      if (phaseRef.current !== "live") return;
+      publishMatch();
+      // A phone that subscribed after the first pacing, or missed its own
+      // message, gets it here even after its sync attempts have run out.
+      for (const seat of rosterRef.current) {
+        if (paceRef.current[seat] !== undefined) continue;
+        if (heistRef.current && !heistRef.current.players[seat]) continue;
+        sendPace(seat);
+      }
+    }, 8000);
     return () => clearInterval(iv);
   }, [phase]);
 
