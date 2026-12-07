@@ -282,9 +282,10 @@ export function standings(): Standing[] {
 }
 
 export function ordinal(n: number) {
-  // Swedish ordinals: 1:a, 2:a, 3:e … 21:a, but 11:e and 12:e.
+  // Swedish ordinals: 1:a, 2:a, 3:e … 21:a, 22:a, but 11:e and 12:e.
   const v = n % 100;
-  const suffix = (v === 1 || v === 2) && n % 10 === v ? "a" : "e";
+  const unit = n % 10;
+  const suffix = v === 11 || v === 12 ? "e" : unit === 1 || unit === 2 ? "a" : "e";
   return `${n}:${suffix}`;
 }
 

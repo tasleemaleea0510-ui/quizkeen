@@ -23,11 +23,51 @@ import { Users, Hash, Sparkles, Check, Loader2 } from "lucide-react";
 
 type LobbyPlayer = { name: string; keen: string | null };
 
+/**
+ * A free seat name. Two pupils called Ella are normal in a class, but the
+ * lobby, the roster and the scoreboard are all keyed by name, so the second
+ * one used to overwrite the first and both phones shared a seat. A taken name
+ * becomes "Ella (2)" here, before the match, and the whole room sees it.
+ */
+function freeSeatName(rawBase: string, taken: Set<string>, rank = 0, tag = ""): string {
+  // A name that collides again must grow the number, not stack suffixes:
+  // "Ella (2)" becomes "Ella (3)", never "Ella (2) (2)".
+  const base = rawBase.replace(/\s+\(\d+\)$/, "");
+  if (!taken.has(base)) return base;
+  // Rank, not first-free: three tabs that all picked "Ella" must choose 2, 3
+  // and 4 deterministically, or they all rename to "Ella (2)" and collide again.
+  for (let n = Math.max(2, rank + 1); n < 100; n++) {
+    const candidate = `${base} (${n})`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  // Pathological room: a tiny per-tab tag is guaranteed unique enough.
+  return `${base} (${tag || Math.random().toString(36).slice(2, 5)})`;
+}
+
+/** True when another tab already holds this presence name (or shares its key). */
+function nameCollision(metas: { seat?: string }[] | undefined, me: string): boolean {
+  if (!metas?.length) return false;
+  // A key with a meta that is not ours belongs to someone who was here first —
+  // including a tab from an older build that sends no seat id.
+  if (!metas.some((m) => m?.seat === me)) return true;
+  const seats = metas.map((m) => String(m?.seat ?? "")).filter(Boolean).sort();
+  // Two tabs with the same name share one key; the lower seat id keeps it.
+  return seats.length > 0 && seats[0] !== me;
+}
+
 function LobbyInner() {
   const params = useParams();
   const search = useSearchParams();
   const pin = params.pin as string;
-  const name = search.get("name") || "Spelare";
+  const wantedName = search.get("name") || "Spelare";
+  // The name this tab actually plays as. It may change once, on join, if the
+  // name is taken — every screen and the scoreboard use this one.
+  const [seatName, setSeatName] = useState(wantedName);
+  const seatRef = useRef(seatName);
+  seatRef.current = seatName;
+  const seatIdRef = useRef(`s${Math.random().toString(36).slice(2, 9)}`);
+  const renamingRef = useRef(false);
+  const [renamedFrom, setRenamedFrom] = useState<string | null>(null);
   const [players, setPlayers] = useState<LobbyPlayer[]>([]);
   const supabaseRef = useRef(createClient());
 
@@ -61,8 +101,9 @@ function LobbyInner() {
       }
       if (cancelled) return;
 
+      renamingRef.current = false;
       channel = supabase.channel(`lobby-${pin}`, {
-        config: { presence: { key: name } },
+        config: { presence: { key: seatName } },
       });
       live = channel;
       channelRef.current = channel;
@@ -70,13 +111,42 @@ function LobbyInner() {
       // Presence is the source of truth for who has left, but it is confirmed
       // asynchronously, so names seen in the last few seconds count too. That
       // keeps the list from sitting at (0) while you are clearly online.
+      // Move this tab off a name someone else already holds. Called from the
+      // presence refresh and from the subscribe handshake; guarded so two
+      // presence events cannot start two renames.
+      const renameAway = () => {
+        if (!channel || renamingRef.current) return;
+        const state = channel.presenceState() as Record<string, { name?: string; seat?: string }[]>;
+        const taken = new Set<string>(Object.keys(state));
+        for (const metas of Object.values(state)) {
+          for (const meta of metas ?? []) if (typeof meta?.name === "string") taken.add(meta.name);
+        }
+        const metas = state[seatRef.current] ?? [];
+        const seats = Array.from(
+          new Set(metas.map((m) => m?.seat).filter((s): s is string => Boolean(s)))
+        ).sort();
+        const rank = Math.max(0, seats.indexOf(seatIdRef.current));
+        const next = freeSeatName(seatRef.current, taken, rank, seatIdRef.current.slice(-3));
+        if (next === seatRef.current) return;
+        renamingRef.current = true;
+        setRenamedFrom(seatRef.current);
+        setSeatName(next);
+      };
+
       const refresh = () => {
         if (!channel) return;
+        // Two tabs that picked the same name share one presence key: more than
+        // one meta, or a meta that is not ours, is a collision to settle.
+        const mine = (channel.presenceState() as Record<string, { seat?: string }[]>)[seatRef.current];
+        if (nameCollision(mine, seatIdRef.current)) {
+          renameAway();
+          return;
+        }
         const now = Date.now();
         const merged = new Map<string, string | null>();
         for (const p of onlinePlayerEntries(channel.presenceState())) merged.set(p.name, p.keen);
         for (const [who, info] of Object.entries(seenRef.current)) {
-          if (who === name || now - info.at >= 10000 || merged.has(who)) continue;
+          if (who === seatRef.current || now - info.at >= 10000 || merged.has(who)) continue;
           merged.set(who, info.keen);
         }
         const next: LobbyPlayer[] = Array.from(merged.entries()).map(([who, keen]) => ({ name: who, keen }));
@@ -92,7 +162,7 @@ function LobbyInner() {
       channel.on("presence", { event: "leave" }, refresh);
 
       channel.on("broadcast", { event: "start" }, () => {
-        window.location.href = `/play/game/${pin}?name=${encodeURIComponent(name)}`;
+        window.location.href = `/play/game/${pin}?name=${encodeURIComponent(seatRef.current)}`;
       });
 
       // The host may close the lobby before the match begins. Leave the waiting
@@ -104,7 +174,7 @@ function LobbyInner() {
       channel.on("broadcast", { event: "pos" }, (msg: any) => {
         const payload = (msg.payload ?? {}) as { name?: string; k?: string | null };
         const who = payload.name;
-        if (who && who !== name) {
+        if (who && who !== seatRef.current) {
           const fresh = !seenRef.current[who];
           seenRef.current[who] = { at: Date.now(), keen: payload.k ?? null };
           // throttled so a busy lobby cannot cause a render per packet
@@ -127,10 +197,23 @@ function LobbyInner() {
 
       channel.subscribe(async (status) => {
         if (status === "SUBSCRIBED" && !cancelled && channel) {
+          // Before announcing ourselves: is this name already in the room? Two
+          // tabs can also hold the same presence key, so look inside its metas
+          // too. The loser of that race renames and re-joins under the new name.
+          const state = channel.presenceState() as Record<string, { name?: string; seat?: string }[]>;
+          if (nameCollision(state[seatRef.current], seatIdRef.current)) {
+            renameAway();
+            return;
+          }
+          renamingRef.current = false;
           // Read the cookie now, not when the effect ran: the lobby is a client
           // page and a Keen picked while the channel was connecting must not be
           // lost. The cookie is the same one the server action writes.
-          await channel.track({ name, keen: wornIdFromCookieString(document.cookie) });
+          await channel.track({
+            name: seatRef.current,
+            seat: seatIdRef.current,
+            keen: wornIdFromCookieString(document.cookie),
+          });
           // show yourself straight away instead of waiting for the next sync
           refresh();
           setTimeout(refresh, 700);
@@ -138,16 +221,33 @@ function LobbyInner() {
       });
     };
 
-    setup();
+    // Fifty phones opening the same lobby at once used to join in the same
+    // second, and presence has its own low per-second budget. A short jitter
+    // spreads the herd without making anyone feel like the page is slow.
+    // Presence has a 20 messages/s budget on Free; fifty joins in one second
+    // would burn it and can take the start broadcast down with it. Spread the
+    // herd over five seconds — the waiting room still loads immediately.
+    const boot = setTimeout(setup, Math.random() * 5000);
 
     return () => {
       cancelled = true;
+      clearTimeout(boot);
       if (ticker) clearInterval(ticker);
       if (onTx) window.removeEventListener("quizkeen-tx", onTx);
       if (channel) supabase.removeChannel(channel);
       if (channelRef.current === live) channelRef.current = null;
     };
-  }, [pin, name]);
+  }, [pin, seatName]);
+
+  // A settled seat name is the one the game screen and the host must see, so
+  // it goes into the URL too — a reload keeps the same seat.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("name") !== seatName) {
+      url.searchParams.set("name", seatName);
+      window.history.replaceState(null, "", url);
+    }
+  }, [seatName]);
 
   // What you own, for the picker. `null` state from the action means "not
   // signed in", so a guest simply gets no picker instead of an empty one.
@@ -176,9 +276,9 @@ function LobbyInner() {
   // lands in the room the moment you click it.
   useEffect(() => {
     if (!channelRef.current) return;
-    channelRef.current.track({ name, keen: worn?.id ?? null }).catch(() => {});
+    channelRef.current.track({ name: seatName, seat: seatIdRef.current, keen: worn?.id ?? null }).catch(() => {});
     window.dispatchEvent(new Event("quizkeen-wear"));
-  }, [name, worn?.id]);
+  }, [seatName, worn?.id]);
 
   async function chooseKeen(id: string | null) {
     if (wearing) return;
@@ -206,10 +306,16 @@ function LobbyInner() {
           <span>Spel-PIN</span>
         </p>
         <p className="text-gradient animate-gradient-pan bg-[length:200%_auto] font-mono text-5xl font-extrabold tracking-[0.2em]">{pin}</p>
+        {renamedFrom && (
+          <p className="mt-2 text-xs font-bold text-amber-200">
+            Namnet <span data-no-translate>{renamedFrom}</span> var upptaget — du spelar som{" "}
+            <span data-no-translate className="text-white">{seatName}</span>.
+          </p>
+        )}
       </div>
 
       <div className="mt-8">
-        <LobbyGame pin={pin} username={name} roomSize={Math.max(1, players.length)} />
+        <LobbyGame key={seatName} pin={pin} username={seatName} roomSize={Math.max(1, players.length)} />
       </div>
 
       <Card className="mt-8">
@@ -227,7 +333,7 @@ function LobbyInner() {
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
               {players.map((p) => {
                 const keen = p.keen ? KEEN_BY_ID[p.keen] : undefined;
-                const isMe = p.name === name;
+                const isMe = p.name === seatName;
                 return (
                   <div
                     key={p.name}

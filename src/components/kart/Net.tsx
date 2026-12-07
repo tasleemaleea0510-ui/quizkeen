@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { raceSupabase } from "./net-client";
 import {
-  FX, addShot, applyHit, applyZap, beginCountdown, game, hostId, isHost, joinRace, playerId, pushFeed, nameOf,
+  FX, KARTS, addShot, applyHit, applyZap, beginCountdown, game, hostId, isHost, joinRace, playerId, pushFeed, nameOf,
   type RemoteState,
 } from "./store";
 
@@ -35,6 +35,8 @@ export function Net({
 }) {
   const acc = useRef(0);
   const botAcc = useRef(0);
+  const pruneAt = useRef(0);
+  const hostGoneTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const last = useRef({ x: 0, z: 0, ry: 0, p: 0, f: 0, fx: 0, at: -10 });
 
   useEffect(() => {
@@ -44,7 +46,15 @@ export function Net({
     });
     const put = (s: RemoteState) => {
       if (s.id === playerId) return;
-      game.remotes.set(s.id, { ...s, at: performance.now() });
+      // One client with a stale kart id or junk colour must not blank everyone
+      // else's 3D scene, so wire values are normalised on arrival.
+      game.remotes.set(s.id, {
+        ...s,
+        name: String(s.name ?? "Racer").slice(0, 14),
+        kart: KARTS.some((k) => k.id === s.kart) ? s.kart : "oobi",
+        color: /^#[0-9a-f]{6}$/i.test(String(s.color)) ? s.color : "#ff3b3b",
+        at: performance.now(),
+      });
     };
 
     // A sync is a state transition, so it is only honoured when it comes from
@@ -58,7 +68,17 @@ export function Net({
       by !== playerId && game.roster.some((r) => r.id === by) && hostId() === by;
     const applySync = (p: Sync) => {
       if (game.phase !== "grid") return;
-      if (p.phase === "racing" || p.phase === "finished") joinRace(p.elapsed, p.bots);
+      if (p.phase === "finished") {
+        // The race is already over: dropping a late arrival onto the track makes
+        // them drive a race whose clock expired. Wait for the next start instead.
+        beginCountdown(p.bots);
+        game.phase = "finished";
+        game.raceStart = performance.now() - Math.max(0, Math.round(p.elapsed));
+        game.finishTime = 0;
+        game.midrace = true;
+        return;
+      }
+      if (p.phase === "racing") joinRace(p.elapsed, p.bots);
       else beginCountdown(p.bots);
     };
     channel
@@ -130,6 +150,23 @@ export function Net({
           for (const [id, r] of Array.from(game.remotes.entries()))
             if (!game.roster.some((x) => x.id === r.owner)) game.remotes.delete(id);
 
+        // The host closed their tab. Forgetting them immediately would make
+        // every client host on a one-tick presence blink, but never forgetting
+        // them left the remaining racer with no Start button for good. A short
+        // grace, cancelled if they come back, is the middle.
+        const cached = game.hostCache;
+        if (cached && !game.roster.some((r) => r.id === cached)) {
+          if (!hostGoneTimer.current) {
+            hostGoneTimer.current = setTimeout(() => {
+              hostGoneTimer.current = null;
+              if (!game.roster.some((r) => r.id === cached)) game.hostCache = "";
+            }, 3500);
+          }
+        } else if (hostGoneTimer.current) {
+          clearTimeout(hostGoneTimer.current);
+          hostGoneTimer.current = null;
+        }
+
         if (pendingSync && fromHost(pendingSync.by)) {
           const p = pendingSync;
           pendingSync = null;
@@ -149,10 +186,22 @@ export function Net({
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") console.warn("[net] channel:", status);
       });
 
+    // A lost `hello` reply used to strand a late joiner on the grid until
+    // somebody joined or left. Keep asking while we are waiting, jittered.
+    const hello = setInterval(() => {
+      if (game.phase !== "grid" || isHost()) return;
+      channel.send({ type: "broadcast", event: "hello", payload: { by: playerId } });
+    }, 3600 + Math.random() * 1200);
+
     game.send = (event, payload) => {
       channel.send({ type: "broadcast", event, payload });
     };
     return () => {
+      clearInterval(hello);
+      if (hostGoneTimer.current) {
+        clearTimeout(hostGoneTimer.current);
+        hostGoneTimer.current = null;
+      }
       game.send = () => {};
       game.roster = [];
       game.remotes.clear();
@@ -163,6 +212,15 @@ export function Net({
   useFrame(({ clock }, raw) => {
     const dt = Math.min(raw, 0.05);
     if (document.hidden) return;
+    // A racer who closed the tab can leave their last packet behind; without
+    // this their kart froze on the track and stayed in the standings forever.
+    const nowMs = performance.now();
+    if (nowMs - pruneAt.current > 3000) {
+      pruneAt.current = nowMs;
+      for (const [id, r] of Array.from(game.remotes.entries())) {
+        if (nowMs - r.at > 15000) game.remotes.delete(id);
+      }
+    }
     const tick = tickFor(game.roster.length + 1);
     acc.current += dt;
     botAcc.current += dt;

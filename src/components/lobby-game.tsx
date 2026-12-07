@@ -93,20 +93,20 @@ function cssColor(c: number): string {
 /**
  * How often to broadcast our position, based on how many people are in the room.
  *
- * Supabase counts a broadcast once per recipient and measures the project's
- * throughput as a rolling average, so a full lobby costs players^2 messages:
- * sending every 100ms with 8 players would be ~230 delivered events a second
- * and the channel gets closed for "too many messages per second". Smaller
- * rooms get a higher rate, bigger rooms lean on the interpolation that the
- * receiving side does, which keeps motion smooth at any of these rates.
+ * Broadcasts are priced per receiver, so a peer-to-peer lobby costs players²
+ * messages. The old rates were far over the Free plan's 100 events/s even with
+ * four pupils (4 runners at 150 ms ≈ 134/s) — the channel closed and took the
+ * host's `start` with it, which is exactly the "minigame laggy, nobody got
+ * questions" report. These rates hold the minigame near 40 events/s and stop
+ * sharing ghosts above 12 runners; the runner itself keeps working, so a full
+ * class still has something to do while it waits.
  */
 function sendIntervalMs(players: number): number {
-  if (players <= 2) return 100; // ~20 delivered events a second
-  if (players <= 4) return 150; // ~80
-  if (players <= 8) return 250; // ~220
-  if (players <= 16) return 700;
-  if (players <= 30) return 1500;
-  return 400;
+  if (players <= 2) return 500; // ≈ 10 delivered events a second
+  if (players <= 4) return 900; // ≈ 22
+  if (players <= 8) return 1800; // ≈ 40
+  if (players <= 12) return 3500; // ≈ 44
+  return 0; // 12+ runners is O(N²) more than the plan can carry
 }
 
 export default function LobbyGame({ pin, username, roomSize }: { pin: string; username: string; roomSize: number }) {
@@ -342,10 +342,10 @@ export default function LobbyGame({ pin, username, roomSize }: { pin: string; us
             const now = this.time.now;
             // A whole class cannot stream positions: 50 runners would be ~6 000
             // deliveries a second, and Supabase closes a channel that far over
-            // its budget — taking the host's `start` with it. Above 30 every
+            // its budget — taking the host's `start` with it. Above 12 every
             // phone runs its own race and the room stays a roster (checked per
-            // tick, so a class that shrinks gets its minigame back).
-            if (roomRef.current > 30) return;
+            // tick, so a room that shrinks gets its ghosts back).
+            if (roomRef.current > 12) return;
             if (now < this.nextSendAt) return;
             const movedX = Math.abs(this.player.x - this.lastSent.x);
             const movedY = Math.abs(this.player.y - this.lastSent.y);
@@ -353,7 +353,9 @@ export default function LobbyGame({ pin, username, roomSize }: { pin: string; us
             // roomSize comes from presence, not from received packets: in a
             // room too big to stream, nobody receives anybody and counting
             // peers would wrongly look like a two-player room.
-            this.nextSendAt = now + sendIntervalMs(Math.max(roomSize, Object.keys(this.others).length + 1));
+            const interval = sendIntervalMs(Math.max(roomSize, Object.keys(this.others).length + 1));
+            if (interval <= 0) return;
+            this.nextSendAt = now + interval;
             this.lastSent = { x: this.player.x, y: this.player.y, at: now };
             this.progress[username] = this.player.x;
             window.dispatchEvent(

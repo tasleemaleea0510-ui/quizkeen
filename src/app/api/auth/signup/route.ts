@@ -188,8 +188,18 @@ export async function POST(req: Request) {
   }
 
   // Gateway timeout, 5xx, or an answer we cannot read: send the mail is what is
-  // broken, so make the account without it.
-  const fallback = await createConfirmed(email, password);
+  // broken, so make the account without it. A throw here used to become an HTML
+  // 500, which the client read as "your connection is down"; always answer JSON.
+  let fallback: Awaited<ReturnType<typeof createConfirmed>>;
+  try {
+    fallback = await createConfirmed(email, password);
+  } catch (error) {
+    console.error("[signup] admin fallback failed", error);
+    return NextResponse.json(
+      { ok: false, error: "Kontot kunde inte skapas just nu — försök igen om en stund." },
+      { status: 200 }
+    );
+  }
   if (!fallback.ok) return NextResponse.json({ ok: false, error: fallback.error }, { status: 200 });
   if (fallback.existing) return NextResponse.json({ ok: true, existing: true }, { status: 200 });
 

@@ -547,7 +547,7 @@ export default async function Home() {
                   Keen <span className="text-gradient">Kart</span>
                 </h2>
                 <p className="mt-2 max-w-lg text-sm leading-relaxed text-slate-300">
-                  Elva 3D-banor, fem karts, drift, boostplattor och items — kör live med upp till 80 spelare i samma
+                  Elva 3D-banor, fem karts, drift, boostplattor och items — kör live med flera spelare i samma
                   rum, eller träna mot botar först. Samma koder, samma klass, men gasen i botten.
                 </p>
                 <span className="mt-5 inline-flex items-center gap-2 rounded-2xl bg-gradient-to-b from-sky-500 to-indigo-600 px-5 py-3 text-sm font-extrabold text-white shadow-[0_10px_26px_-12px_rgba(56,189,248,0.9)] ring-1 ring-inset ring-white/20 transition group-hover:-translate-y-0.5">

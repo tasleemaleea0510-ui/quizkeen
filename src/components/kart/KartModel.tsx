@@ -38,8 +38,14 @@ function tintMaterial(src: THREE.Material, color: string) {
   return { m, uTint };
 }
 
+const KART_IDS = ["oobi", "oodi", "ooli", "oopi", "oozi"];
+
 export function KartModel({ kind, color, rig }: { kind: string; color: string; rig: React.MutableRefObject<Rig> }) {
-  const { scene } = useGLTF(`/kart/models/kart-${kind}.glb`);
+  // A stale id in storage or one bad packet from another client used to request
+  // a 404 GLB, which throws inside drei's loader and blanks the whole canvas.
+  const safeKind = KART_IDS.includes(kind) ? kind : "oobi";
+  const safeColor = /^#[0-9a-f]{6}$/i.test(color) ? color : "#ff3b3b";
+  const { scene } = useGLTF(`/kart/models/kart-${safeKind}.glb`);
   const { obj, tint } = useMemo(() => {
     const c = scene.clone(true);
     let tint: { value: THREE.Color } | null = null;
@@ -50,17 +56,19 @@ export function KartModel({ kind, color, rig }: { kind: string; color: string; r
       let a: THREE.Object3D | null = m, skip = false;
       while (a) { if (/^wheel|^character/.test(a.name)) skip = true; a = a.parent; }
       if (!skip && !Array.isArray(m.material)) {
-        const t = tintMaterial(m.material, color);
+        const t = tintMaterial(m.material, safeColor);
         m.material = t.m;
         tint = t.uTint;
       }
     });
     return { obj: c, tint: tint as { value: THREE.Color } | null };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scene, kind]);
+    // Colour changes are applied by the effect below; they must not clone the
+    // whole scene and recompile every tinted material.
+  }, [scene, safeKind]);
   useEffect(() => {
-    tint?.value.set(color);
-  }, [tint, color]);
+    tint?.value.set(safeColor);
+  }, [tint, safeColor]);
 
   const parts = useMemo(() => {
     const get = (n: string) => obj.getObjectByName(n) ?? null;

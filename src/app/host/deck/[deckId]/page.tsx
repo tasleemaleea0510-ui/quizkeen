@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { generateGamePin } from "@/lib/utils";
-import { HOST_PRESENCE_CONFIG, LOBBY_PING, LOBBY_PONG, onlinePlayers } from "@/lib/presence";
+import { HOST_PRESENCE_CONFIG, onlinePlayers } from "@/lib/presence";
 import { getDeck, awardXP } from "./actions";
 import { Swords, Users, Clock, HelpCircle, CheckCircle2, ArrowRight, Trophy, Flag } from "lucide-react";
 
@@ -26,6 +26,10 @@ export default function HostDeckPage() {
 
   const [pin] = useState(() => generateGamePin());
   const [deck, setDeck] = useState<{ title: string; cards: { front: string; back: string }[] } | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [roomEpoch, setRoomEpoch] = useState(0);
+  const rebuildAttemptsRef = useRef(0);
   const [phase, setPhase] = useState<"lobby" | "question" | "reveal" | "end">("lobby");
   const [qIndex, setQIndex] = useState(0);
   const [players, setPlayers] = useState<string[]>([]);
@@ -49,9 +53,15 @@ export default function HostDeckPage() {
   useEffect(() => { qIndexRef.current = qIndex; }, [qIndex]);
 
   useEffect(() => {
-    getDeck(deckId).then((d) => {
-      if (!d) return;
-      setDeck(d);
+    let alive = true;
+    setLoaded(false);
+    setLoadError(false);
+    getDeck(deckId)
+      .then((d) => {
+        if (!alive) return;
+        setLoaded(true);
+        if (!d) return;
+        setDeck(d);
       questionsRef.current = shuffle(d.cards).map((c, idx, arr) => {
         const parts = c.back.split("|").filter(Boolean);
         const correct = parts[0] ?? c.back;
@@ -68,13 +78,32 @@ export default function HostDeckPage() {
         const options = shuffle([correct, ...wrongs]);
         return { text: c.front, options, correctIndex: options.indexOf(correct) };
       });
-    });
+      })
+      .catch(() => {
+        if (!alive) return;
+        setLoaded(true);
+        setLoadError(true);
+      });
+    return () => {
+      alive = false;
+    };
   }, [deckId]);
 
   useEffect(() => {
     const supabase = supabaseRef.current;
 
     let disposed = false;
+    let rebuildTimer: ReturnType<typeof setTimeout> | null = null;
+    let stableTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRebuild = () => {
+      if (disposed || rebuildTimer) return;
+      const attempt = rebuildAttemptsRef.current++;
+      const delay = Math.min(30000, 2500 * 2 ** Math.min(attempt, 4));
+      rebuildTimer = setTimeout(() => {
+        rebuildTimer = null;
+        if (!disposed) setRoomEpoch((n) => n + 1);
+      }, delay);
+    };
     const lobby = supabase.channel(`lobby-${pin}`, { config: HOST_PRESENCE_CONFIG });
     const syncPlayers = () => setPlayers(onlinePlayers(lobby.presenceState()));
     // join/leave arrive the moment someone joins, sync only afterwards
@@ -85,10 +114,6 @@ export default function HostDeckPage() {
     lobby.on("broadcast", { event: "pos" }, (msg: any) => {
       const who = (msg.payload as { name?: string } | null)?.name;
       if (who) setPlayers((prev) => (prev.includes(who) ? prev : [...prev, who]));
-    });
-    // Answer students who type the PIN, so joining does not depend on presence.
-    lobby.on("broadcast", { event: LOBBY_PING }, () => {
-      lobby.send({ type: "broadcast", event: LOBBY_PONG, payload: { pin } });
     });
     const joinLobby = () => {
       lobby.subscribe((status: string) => {
@@ -106,22 +131,21 @@ export default function HostDeckPage() {
     lobbyRef.current = lobby;
 
     const game = supabase.channel(`game-${pin}`);
-    game.on("broadcast", { event: "answer" }, (msg) => {
-      const { name, choice, choices, acc } = msg.payload as {
-        name: string;
-        choice?: number;
-        choices?: number[];
-        acc?: string;
-      };
+    // Answers and syncs arrive on the host-only inbox over REST. This page used
+    // to listen for them on the room channel, which the player screen stopped
+    // sending to — a new-architecture answer never reached the projector.
+    const inbox = supabase.channel(`in-${pin}`);
+    const onAnswer = (msg: { payload: { name: string; choice?: number; choices?: number[]; acc?: string } }) => {
+      const { name, choice, choices, acc } = msg.payload;
       // A battle card always has one answer, but the player screen now sends
       // the pick as a list (quizzes can have several right answers), so take
       // the first — or the legacy single number.
       const picked = Array.isArray(choices) ? choices[0] : choice;
-      if (typeof picked !== "number") return;
+      if (!name || typeof picked !== "number") return;
       answersRef.current[name] = { choice: picked, t: Date.now() };
       if (acc) accountRef.current[name] = acc;
-    });
-    game.on("broadcast", { event: "sync" }, () => {
+    };
+    const onSync = () => {
       const ph = phaseRef.current;
       const i = qIndexRef.current;
       const q = questionsRef.current[i];
@@ -142,16 +166,56 @@ export default function HostDeckPage() {
           payload: { kind: "end", scores: scoresRef.current },
         });
       }
+    };
+    game.on("broadcast", { event: "answer" }, onAnswer);
+    game.on("broadcast", { event: "sync" }, onSync);
+    inbox.on("broadcast", { event: "answer" }, onAnswer);
+    inbox.on("broadcast", { event: "sync" }, onSync);
+    // PIN check: answer on the phone's own private topic, never the room.
+    inbox.on("broadcast", { event: "hello" }, (msg: any) => {
+      const nonce = (msg?.payload as { nonce?: string } | null)?.nonce;
+      if (typeof nonce !== "string" || !/^[a-z0-9]{6,40}$/i.test(nonce)) return;
+      const reply = supabase.channel(`check-${pin}-${nonce}`);
+      void reply.httpSend("pong", { pin }).then(
+        () => supabase.removeChannel(reply),
+        () => supabase.removeChannel(reply)
+      );
     });
-    game.subscribe();
+    // The answer path is the game: a dead inbox means every tap in the room
+    // vanishes. Rebuild both channels rather than trusting them to heal.
+    const onStatus = (status: string) => {
+      if (disposed) return;
+      if (status === "SUBSCRIBED") {
+        onSync();
+        // Only ten stable seconds count as healthy, or a flapping channel
+        // resets the backoff on every brief subscribe.
+        if (!stableTimer) {
+          stableTimer = setTimeout(() => {
+            stableTimer = null;
+            rebuildAttemptsRef.current = 0;
+          }, 10000);
+        }
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        if (stableTimer) {
+          clearTimeout(stableTimer);
+          stableTimer = null;
+        }
+        scheduleRebuild();
+      }
+    };
+    game.subscribe(onStatus);
+    inbox.subscribe(onStatus);
     gameRef.current = game;
 
     return () => {
       disposed = true;
+      if (rebuildTimer) clearTimeout(rebuildTimer);
+      if (stableTimer) clearTimeout(stableTimer);
       supabase.removeChannel(lobby);
       supabase.removeChannel(game);
+      supabase.removeChannel(inbox);
     };
-  }, [pin]);
+  }, [pin, roomEpoch]);
 
   useEffect(() => {
     if (phase !== "question") return;
@@ -224,11 +288,29 @@ export default function HostDeckPage() {
         xp: s,
         coins: [50, 30, 20][i] || 10,
       }));
-    awardXP(deckId, top);
+    // A failed payout must not become an unhandled rejection on the projector.
+    awardXP(deckId, top).catch((error) => console.error("Could not award deck XP", error));
+    phaseRef.current = "end";
     setPhase("end");
   }
 
-  if (!deck) return <div className="py-20 text-center text-slate-400">Loading deck...</div>;
+  if (!loaded) return <div className="py-20 text-center text-slate-400">Laddar kortleken…</div>;
+
+  if (loadError || !deck)
+    return (
+      <div className="mx-auto max-w-md px-4 py-20 text-center">
+        <p className="text-lg font-bold text-white">Kortleken kunde inte öppnas</p>
+        <p className="mt-1 text-sm text-slate-400">
+          Den kan vara borttagen, eller så är du inte inloggad som ägaren till den.
+        </p>
+        <a
+          href="/flashcards"
+          className="mt-5 inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/[0.06] px-5 py-2.5 text-sm font-extrabold text-white hover:border-white/30"
+        >
+          Till mina kortlekar <ArrowRight className="h-4 w-4" />
+        </a>
+      </div>
+    );
 
   const leaderboard = Object.entries(scores).sort((a, b) => b[1] - a[1]);
   const q = questionsRef.current[qIndex];

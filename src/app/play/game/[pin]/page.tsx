@@ -100,6 +100,13 @@ function GameInner() {
   // asking for its state — see the subscribe block below.
   const syncedRef = useRef(false);
   const [continuing, setContinuing] = useState(false);
+  // The phone's own connection to the room. A closed socket is exactly the
+  // "no questions arrived" failure, so it is visible instead of silent.
+  const [conn, setConn] = useState<"connecting" | "live" | "reconnecting">("connecting");
+  // A dead phone channel is rebuilt, not trusted to heal: this screen is the
+  // only place a pupil can receive a question.
+  const [epoch, setEpoch] = useState(0);
+  const rebuildAttemptsRef = useRef(0);
   // ── The action window ─────────────────────────────────────────────────
   // Fifteen shared seconds between a question's reveal and your move on —
   // the only time when raids, hacks, the chest and purchases are live. The
@@ -133,9 +140,12 @@ function GameInner() {
   const accountRef = useRef("");
 
   useEffect(() => {
-    getMyUsername().then((u) => {
-      if (u) accountRef.current = u;
-    });
+    getMyUsername()
+      .then((u) => {
+        if (u) accountRef.current = u;
+      })
+      // A signed-out or offline phone still plays; it just has no account to pay.
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -156,6 +166,8 @@ function GameInner() {
 
     game.on("broadcast", { event: "question" }, (msg) => {
       syncedRef.current = true;
+      // A delayed question must never reopen the end screen.
+      if (phaseRef.current === "end") return;
       const p = msg.payload as Question;
       // The host repeats the open question so a phone that joined a second
       // late still gets it. A repeat must not wipe the answer already sent.
@@ -172,6 +184,7 @@ function GameInner() {
     });
 
     game.on("broadcast", { event: "reveal" }, (msg) => {
+      if (phaseRef.current === "end") return;
       const p = msg.payload as { correctIndexes?: number[]; correctIndex?: number; scores: Record<string, number>; streaks?: Record<string, number>; windowEndsAt?: number };
       setCorrect(correctList(p));
       setScores(p.scores || {});
@@ -193,6 +206,9 @@ function GameInner() {
     // The match sheet arrives once; every pace is addressed to one seat and
     // silently dropped by all the others.
     game.on("broadcast", { event: "match" }, (msg) => {
+      // A late match rebroadcast must not pull the results screen back to a
+      // waiting room after the host has finished the game.
+      if (phaseRef.current === "end") return;
       const p = msg.payload as { mode?: string; minutes: number; endsAt: number; windowSec?: number; questions: RaceQuestion[] };
       if (!Array.isArray(p?.questions) || p.questions.length === 0) return;
       syncedRef.current = true;
@@ -217,7 +233,12 @@ function GameInner() {
         windowEndsAt?: number;
       }) => {
       if (!p || p.to !== name) return;
+      // Batched notes share the `paces` array; only real paces may move a seat.
+      if (p.kind !== "question" && p.kind !== "reveal") return;
       syncedRef.current = true;
+      // The match is over on this screen: an old pace packet must not bring a
+      // question back over the results.
+      if (phaseRef.current === "end") return;
       const list = raceListRef.current;
       if (!list) return;
       const r = p.r ?? 0;
@@ -250,7 +271,21 @@ function GameInner() {
     // legacy single-seat event still works for an older tab.
     game.on("broadcast", { event: "pace" }, (msg) => handlePace(msg.payload as Parameters<typeof handlePace>[0]));
     game.on("broadcast", { event: "paces" }, (msg) => {
-      if (Array.isArray(msg.payload)) for (const one of msg.payload) handlePace(one);
+      if (!Array.isArray(msg.payload)) return;
+      for (const one of msg.payload) {
+        if (!one || typeof one !== "object") continue;
+        // Notes travel in the same batch as the paces: one packet for the
+        // whole room instead of one broadcast per seat.
+        if (typeof (one as { note?: unknown }).note === "string") {
+          const note = one as { to?: string; note: string };
+          if (note.to === name) {
+            setHeistNote(note.note);
+            setHeistSending(false);
+          }
+          continue;
+        }
+        handlePace(one);
+      }
     });
 
     game.on("broadcast", { event: "end" }, (msg) => {
@@ -291,6 +326,7 @@ function GameInner() {
     game.on("broadcast", { event: "state" }, (msg) => {
       const p = msg.payload as any;
       syncedRef.current = true;
+      if (phaseRef.current === "end" && p.kind !== "end") return;
       if (p.kind === "question") {
         // The host repeats the open question; a repeat must not clear what this
         // seat has already picked and sent, nor pull a seat that is reading the
@@ -338,6 +374,8 @@ function GameInner() {
     // "Väntar på spelledaren…". Ask a handful of times, jittered, and let the
     // host's own repeat of the open question close the gap.
     let syncTimer: ReturnType<typeof setTimeout> | null = null;
+    let rebuildTimer: ReturnType<typeof setTimeout> | null = null;
+    let stableTimer: ReturnType<typeof setTimeout> | null = null;
     let syncTries = 0;
     const askForState = () => {
       if (syncedRef.current) {
@@ -348,25 +386,58 @@ function GameInner() {
       syncTries += 1;
       // The name rides along, so a race seat gets its own place back.
       sendHost("sync", { name });
-      if (syncTries >= 5) return;
-      syncTimer = setTimeout(askForState, 1400 + Math.random() * 2200 + syncTries * 500);
+      // Three quick tries catch the usual lost packet; after that a slow
+      // heartbeat keeps a wedged phone asking without a fifty-phone storm.
+      const wait =
+        syncTries <= 3
+          ? 1400 + Math.random() * 2200 + syncTries * 500
+          : 12000 + Math.random() * 2000;
+      syncTimer = setTimeout(askForState, wait);
     };
 
     game.subscribe((status: string) => {
-      if (status !== "SUBSCRIBED") return;
-      syncedRef.current = false;
-      if (syncTimer) clearTimeout(syncTimer);
-      syncTimer = setTimeout(askForState, 250 + Math.random() * 1600);
+      if (status === "SUBSCRIBED") {
+        setConn("live");
+        // Stay up for ten seconds before calling the connection healthy again:
+        // a socket that subscribes then dies must keep backing off, not restart
+        // the join storm every 2.5 seconds.
+        if (!stableTimer) {
+          stableTimer = setTimeout(() => {
+            stableTimer = null;
+            rebuildAttemptsRef.current = 0;
+          }, 10000);
+        }
+        // Whatever was on screen before the drop may be stale; ask again.
+        syncedRef.current = false;
+        if (syncTimer) clearTimeout(syncTimer);
+        syncTimer = setTimeout(askForState, 250 + Math.random() * 1600);
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        setConn("reconnecting");
+        if (stableTimer) {
+          clearTimeout(stableTimer);
+          stableTimer = null;
+        }
+        if (!rebuildTimer) {
+          const attempt = rebuildAttemptsRef.current++;
+          const delay = Math.min(30000, 2500 * 2 ** Math.min(attempt, 4));
+          rebuildTimer = setTimeout(() => {
+            rebuildTimer = null;
+            setEpoch((n) => n + 1);
+          }, delay);
+        }
+      }
     });
 
     gameRef.current = game;
     return () => {
       if (syncTimer) clearTimeout(syncTimer);
+      if (rebuildTimer) clearTimeout(rebuildTimer);
+      if (stableTimer) clearTimeout(stableTimer);
       hostSendRef.current = () => {};
       supabase.removeChannel(game);
       supabase.removeChannel(inbox);
     };
-  }, [pin]);
+  }, [pin, epoch]);
 
   function resetAnswer() {
     pendingAnswerRef.current = null;
@@ -594,6 +665,15 @@ function GameInner() {
               <span data-no-translate>{myPlace}:a</span>
             </span>
           )}
+          {conn !== "live" && phase !== "end" && (
+            <span
+              title="Anslutningen till spelrummet tappades — den återupprättas automatiskt"
+              className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-extrabold text-amber-200"
+            >
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-300" />
+              {conn === "connecting" ? "Ansluter…" : "Ansluter igen…"}
+            </span>
+          )}
           <span
             data-no-translate
             className="rounded-full border border-white/15 bg-white/[0.07] px-2.5 py-1 text-xs font-extrabold text-white"
@@ -643,6 +723,11 @@ function GameInner() {
                     ? "Tävlingen är igång och du spelar i din egen takt — din första fråga är på väg."
                     : "Håll koll på projektorn — nästa fråga landar här samma sekund som den startar."}
                 </p>
+                {heistNote && (
+                  <p className="max-w-sm rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-2 text-sm font-bold text-amber-200">
+                    {heistNote}
+                  </p>
+                )}
                 <button
                   type="button"
                   onClick={() => hostSendRef.current("sync", { name })}

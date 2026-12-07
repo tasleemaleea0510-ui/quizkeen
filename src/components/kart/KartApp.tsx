@@ -43,9 +43,21 @@ export default function KartApp() {
 
   // Restore the racer's last look, and honour an invite link.
   useEffect(() => {
-    const nm = localStorage.getItem("kart-name") ?? "";
-    const k = localStorage.getItem("kart-kart") ?? "oobi";
-    const c = localStorage.getItem("kart-color") ?? "#ff3b3b";
+    // Storage can be blocked (sandboxed iframe, privacy mode) or hold a stale
+    // kart id from an older build. Neither may stop the lobby or load a 404
+    // model into the scene, so every value is read defensively.
+    let nm = "";
+    let k = "oobi";
+    let c = "#ff3b3b";
+    try {
+      nm = localStorage.getItem("kart-name") ?? "";
+      k = localStorage.getItem("kart-kart") ?? "oobi";
+      c = localStorage.getItem("kart-color") ?? "#ff3b3b";
+    } catch {
+      /* a browser without storage still races */
+    }
+    if (!KARTS.some((x) => x.id === k)) k = "oobi";
+    if (!/^#[0-9a-f]{6}$/i.test(c)) c = "#ff3b3b";
     setName(nm);
     setKart(k);
     setColor(c);
@@ -72,9 +84,13 @@ export default function KartApp() {
 
   const go = (roomCode: string, training = false) => {
     const nm = name.trim().slice(0, 14) || `Racer${Math.floor(Math.random() * 90 + 10)}`;
-    localStorage.setItem("kart-name", nm);
-    localStorage.setItem("kart-kart", kart);
-    localStorage.setItem("kart-color", color);
+    try {
+      localStorage.setItem("kart-name", nm);
+      localStorage.setItem("kart-kart", kart);
+      localStorage.setItem("kart-color", color);
+    } catch {
+      /* storage is a convenience here, not a requirement to race */
+    }
     game.name = nm;
     game.color = color;
     game.kart = kart;
@@ -136,7 +152,7 @@ export default function KartApp() {
               <MapIcon className="h-3.5 w-3.5 text-sky-300" /> {MAPS.length} banor
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5">
-              <Users className="h-3.5 w-3.5 text-violet-300" /> Upp till 80 spelare
+              <Users className="h-3.5 w-3.5 text-violet-300" /> Live · flera spelare
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5">
               <Gamepad2 className="h-3.5 w-3.5 text-amber-300" /> Tangentbord & touch

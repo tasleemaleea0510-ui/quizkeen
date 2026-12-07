@@ -24,6 +24,8 @@ type Q = { id: string; text: string; answers: { id: string; text: string; isCorr
 export default function LexaPage() {
   const params = useParams();
   const [data, setData] = useState<{ title: string; provlage: boolean; bonusXP: number; questions: Q[]; doneScore: number | null } | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [started, setStarted] = useState(false);
   const [i, setI] = useState(0);
   const [correct, setCorrect] = useState(0);
@@ -33,16 +35,53 @@ export default function LexaPage() {
   const sent = useRef(false);
 
   useEffect(() => {
-    getLexa(params.id as string).then((d) => setData(d));
+    let alive = true;
+    setLoaded(false);
+    setLoadError(false);
+    getLexa(params.id as string)
+      .then((d) => {
+        if (!alive) return;
+        setData(d);
+        setLoaded(true);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setLoadError(true);
+        setLoaded(true);
+      });
+    return () => {
+      alive = false;
+    };
   }, [params.id]);
 
-  if (!data)
+  if (!loaded)
     return (
       <div data-accent="indigo" className="mx-auto max-w-xl px-4 py-20 text-center">
         <span className="mx-auto grid h-14 w-14 animate-pulse place-items-center rounded-2xl border border-indigo-400/30 bg-indigo-500/10 text-indigo-300">
           <FileText className="h-6 w-6" />
         </span>
         <p className="mt-4 text-sm font-bold text-slate-400">Hämtar läxan...</p>
+      </div>
+    );
+
+  // A missing homework (deleted, not enrolled, signed out) used to spin here
+  // forever: `null` is a real answer, not a loading state.
+  if (loadError || !data)
+    return (
+      <div data-accent="indigo" className="mx-auto max-w-xl px-4 py-20 text-center">
+        <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl border border-indigo-400/30 bg-indigo-500/10 text-indigo-300">
+          <FileText className="h-6 w-6" />
+        </span>
+        <h1 className="mt-4 font-display text-2xl font-extrabold text-white">Läxan kunde inte öppnas</h1>
+        <p className="mt-2 text-sm text-slate-400">
+          Den kan vara borttagen, eller så är du inte med i klassen som fick den.
+        </p>
+        <Link
+          href="/classroom"
+          className="mt-6 inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/[0.06] px-5 py-2.5 text-sm font-extrabold text-white hover:border-white/30"
+        >
+          Till klassrummet <ArrowRight className="h-4 w-4" />
+        </Link>
       </div>
     );
 

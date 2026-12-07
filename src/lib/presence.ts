@@ -11,15 +11,13 @@ export const HOST_PRESENCE_KEY = "__host__";
 export const HOST_PRESENCE_CONFIG = { presence: { key: HOST_PRESENCE_KEY } };
 
 /**
- * Handshake used when someone types a game PIN.
+ * The PIN handshake lives on the host-only `in-${pin}` inbox now.
  *
- * Presence only tells us who has *already* finished joining the lobby channel,
- * so a student could be told "no game with that PIN" while the host's page was
- * open but its presence had not propagated yet. The student asks directly, and
- * any live host answers immediately.
+ * `/play` sends a `hello` over REST with a per-tab nonce; the host answers
+ * with a `pong` on that tab's private `check-${pin}-${nonce}` topic. There is
+ * deliberately no lobby-wide ping/pong: one pong used to wake every waiting
+ * phone at once, and fifty pings were fifty events for every phone.
  */
-export const LOBBY_PING = "quizkeen:ping";
-export const LOBBY_PONG = "quizkeen:pong";
 
 type PresenceEntry = { role?: string; name?: string; keen?: string };
 
@@ -80,15 +78,4 @@ export function onlinePlayerEntries(
     }
   }
   return Array.from(byName.entries()).map(([name, keen]) => ({ name, keen }));
-}
-
-/**
- * True when anything is on the lobby channel — the host, a player, or a client
- * from a build that still tracks presence under a random key. Used to check
- * that a game PIN exists before joining.
- */
-export function lobbyIsLive(
-  state: Record<string, PresenceEntry[] | undefined> | undefined
-): boolean {
-  return Object.keys(state ?? {}).length > 0;
 }

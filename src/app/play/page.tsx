@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { LOBBY_PING, LOBBY_PONG, lobbyIsLive } from "@/lib/presence";
+
 import Link from "next/link";
 import PageHeader, { HeaderStat } from "@/components/page-header";
 import { Gamepad2, ArrowRight, Loader2, AlertCircle, Hash, User, BookOpen, Clock, Trophy } from "lucide-react";
@@ -28,49 +28,77 @@ export default function PlayPage() {
     const cleanPin = pin.trim();
     const playerName = username.trim();
     const supabase = createClient();
-    const channel = supabase.channel(`lobby-${cleanPin}`);
+    // A private reply topic per phone.
+    //
+    // The old check joined the shared lobby and listened for a room-wide pong:
+    // fifty phones meant fifty pings fanned out to every waiting phone, and the
+    // first pong sent *all* of them to the lobby at once — the join stampede
+    // that made a class look like a broken game. This tab asks the host on its
+    // host-only inbox over REST, and the host answers on this one private topic,
+    // so a reply can only ever be consumed by the phone that asked.
+    const nonce = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    const check = supabase.channel(`check-${cleanPin}-${nonce}`);
+    const inbox = supabase.channel(`in-${cleanPin}`);
     let found = false;
+    let subscribed = false;
+    let connectionFailed = false;
     let pingTimer: ReturnType<typeof setInterval> | undefined;
     let deadline: ReturnType<typeof setTimeout> | undefined;
+
+    const stopTimers = () => {
+      if (pingTimer) clearInterval(pingTimer);
+      if (deadline) clearTimeout(deadline);
+    };
 
     const foundGame = () => {
       if (found) return;
       found = true;
-      if (pingTimer) clearInterval(pingTimer);
-      if (deadline) clearTimeout(deadline);
-      supabase.removeChannel(channel);
+      stopTimers();
+      supabase.removeChannel(check);
+      supabase.removeChannel(inbox);
       router.push(`/play/lobby/${cleanPin}?name=${encodeURIComponent(playerName)}`);
     };
 
     const giveUp = () => {
       if (found) return;
       found = true;
-      if (pingTimer) clearInterval(pingTimer);
-      supabase.removeChannel(channel);
-      setError(`Inget spel hittades med PIN-koden ${cleanPin}. Kontrollera koden och försök igen.`);
+      stopTimers();
+      supabase.removeChannel(check);
+      supabase.removeChannel(inbox);
+      // "Wrong PIN" and "your phone cannot reach the game server" are different
+      // problems: telling a pupil the code is wrong when the socket never
+      // opened sent a whole class to re-type a correct PIN.
+      setError(
+        connectionFailed || !subscribed
+          ? "Kunde inte ansluta till spelrummet just nu. Kontrollera uppkopplingen och försök igen."
+          : `Inget spel hittades med PIN-koden ${cleanPin}. Kontrollera koden och försök igen.`
+      );
       setChecking(false);
       busyRef.current = false;
     };
 
-    // Ask the host directly — a live host answers in milliseconds — and keep
-    // presence as a fallback for hosts that are still finishing their join.
+    // One REST event reaches the host and nobody else. The host replies on the
+    // private check topic, which this tab subscribed to before asking.
     const pingHost = () => {
       if (found) return;
-      channel.send({ type: "broadcast", event: LOBBY_PING, payload: { name: playerName } });
+      inbox.httpSend("hello", { nonce, name: playerName }).catch(() => {});
     };
 
-    channel.on("broadcast", { event: LOBBY_PONG }, () => foundGame());
-    channel.on("presence", { event: "sync" }, () => {
-      if (found) return;
-      if (lobbyIsLive(channel.presenceState())) foundGame();
+    check.on("broadcast", { event: "pong" }, () => foundGame());
+    check.subscribe((status) => {
+      if (status === "SUBSCRIBED") {
+        subscribed = true;
+        pingHost();
+        // Two retries at most: the host answers in milliseconds, and a class
+        // that keeps asking is what rate-limited the old handshake.
+        pingTimer = setInterval(pingHost, 2500);
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        // The deadline turns this into an honest connection message; a PIN is
+        // only "wrong" when the room actually answered and did not know it.
+        connectionFailed = true;
+      }
     });
-
-    pingTimer = setInterval(pingHost, 1200);
-    deadline = setTimeout(giveUp, 6000);
-
-    channel.subscribe((status) => {
-      if (status === "SUBSCRIBED") pingHost();
-    });
+    deadline = setTimeout(giveUp, 8000);
   }
 
   return (

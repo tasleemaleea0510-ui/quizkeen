@@ -237,9 +237,20 @@ export function Hud({ room, mapName, mapId }: { room: string; mapName: string; m
       {game.phase === "finished" && (
         <div className="absolute inset-0 flex items-center justify-center px-4">
           <div className="panel pointer-events-auto w-full max-w-sm text-center">
-            <div className="hud-place">{ordinal(place + 1)}</div>
-            <div className="panel-title">Klar på {formatTime(game.finishTime)}</div>
-            {game.midrace ? (
+            {game.finishTime ? (
+              <>
+                <div className="hud-place">{ordinal(place + 1)}</div>
+                <div className="panel-title">Klar på {formatTime(game.finishTime)}</div>
+              </>
+            ) : (
+              <>
+                <div className="panel-title">Racet är slut</div>
+                <p className="mt-1 text-sm font-bold text-muted-foreground">
+                  Du kom in efter målgången — vänta på att värden startar nästa race.
+                </p>
+              </>
+            )}
+            {!game.finishTime ? null : game.midrace ? (
               <div className="mt-1 text-xs font-bold text-muted-foreground">
                 Du hoppade in mitt i racet — tiden räknas från startskottet och sparas inte som rekord.
               </div>

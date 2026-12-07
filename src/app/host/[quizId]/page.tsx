@@ -5,12 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn, generateGamePin } from "@/lib/utils";
-import {
-  HOST_PRESENCE_CONFIG,
-  LOBBY_PING,
-  LOBBY_PONG,
-  onlinePlayerEntries,
-} from "@/lib/presence";
+import { HOST_PRESENCE_CONFIG, onlinePlayerEntries } from "@/lib/presence";
 import Link from "next/link";
 import { getQuiz, awardXP } from "./actions";
 import { isExactAnswer } from "@/lib/quiz-draft";
@@ -97,6 +92,15 @@ export default function HostPage() {
   const [timer, setTimer] = useState(QUESTION_SECONDS);
   // A deleted or mistyped quiz id used to leave the host on "Laddar…" forever.
   const [missing, setMissing] = useState(false);
+  // A database hiccup is not a deleted quiz: it gets its own message and a
+  // retry, instead of telling the teacher to recreate the game.
+  const [loadError, setLoadError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  // The room's realtime health. A closed socket is why a whole class can sit
+  // on "Väntar på spelledaren…", so it is shown, not swallowed.
+  const [roomDown, setRoomDown] = useState(false);
+  const [roomEpoch, setRoomEpoch] = useState(0);
+  const rebuildAttemptsRef = useRef(0);
   // Live count of answers on the current question (the ref above does not
   // re-render, so the screen would otherwise sit on "0 har svarat").
   const [answered, setAnswered] = useState(0);
@@ -155,6 +159,15 @@ export default function HostPage() {
   // each — one batched packet every 120 ms costs one round instead.
   const paceQueueRef = useRef<Record<string, unknown>[]>([]);
   const paceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Coalesced heist broadcasts: fifty answers used to mean a hundred full
+  // snapshots to every phone. One snapshot every 1.2 s is the same board.
+  const heistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastHeistSyncRef = useRef(0);
+  const lastStateSyncRef = useRef(0);
+  const lastSyncPaceRef = useRef<Record<string, number>>({});
+  // A pupil who typed the PIN after the start used to be stuck in the lobby:
+  // the `start` broadcast is a three-second burst. Re-announce, throttled.
+  const lateStartRef = useRef(0);
   const [endStats, setEndStats] = useState<EndStat[] | null>(null);
 
   const supabaseRef = useRef(createClient());
@@ -192,17 +205,37 @@ export default function HostPage() {
   useEffect(() => { matchEndsAtRef.current = matchEndsAt; }, [matchEndsAt]);
 
   useEffect(() => {
+    let alive = true;
+    setLoadError(false);
     getQuiz(quizId)
-      .then((q) => (q ? setQuiz(q) : setMissing(true)))
-      .catch(() => setMissing(true));
-  }, [quizId]);
+      .then((q) => {
+        if (!alive) return;
+        if (q) setQuiz(q);
+        else setMissing(true);
+      })
+      .catch(() => alive && setLoadError(true));
+    return () => {
+      alive = false;
+    };
+  }, [quizId, loadAttempt]);
 
-  /** Push a heist snapshot to this screen and to every device in the game. */
+  /**
+   * Push a heist snapshot to this screen and to every device in the game.
+   *
+   * The projector updates at once, but the room gets one coalesced packet:
+   * every answer used to broadcast a full snapshot to every phone, twice, which
+   * is thousands of deliveries a minute in a class of fifty. The trailing send
+   * always carries the newest board, and a chest reveal still goes out at once.
+   */
   function publishHeist(next: HeistState, note?: { to: string; text: string }) {
     heistRef.current = next;
     setHeist(next);
-    safeSend(gameRef.current, { type: "broadcast", event: "heist", payload: next });
-    if (note) safeSend(gameRef.current, { type: "broadcast", event: "heist-note", payload: note });
+    if (note) noteSeat(note.to, note.text);
+    if (heistTimerRef.current) return;
+    heistTimerRef.current = setTimeout(() => {
+      heistTimerRef.current = null;
+      if (heistRef.current) safeSend(gameRef.current, { type: "broadcast", event: "heist", payload: heistRef.current });
+    }, 4000);
   }
 
   const lapOf = (index: number, len: number) => (len > 0 ? Math.floor(index / len) + 1 : 1);
@@ -213,12 +246,14 @@ export default function HostPage() {
     if (progressTimerRef.current) return;
     progressTimerRef.current = setTimeout(() => {
       progressTimerRef.current = null;
-      broadcast("progress", progressRef.current);
-      // The projector already had the progress map, but a phone cannot rank the
-      // room from progress alone — it needs the points beside it. One extra
-      // packet, throttled on the same timer as `progress`.
+      // The projector already had the progress map, and no phone subscribes to
+      // `progress` on its own: a `board` packet carries the same map with the
+      // points needed to rank it. Dropping the duplicate halves this timer's
+      // cost in a class of fifty, where every broadcast is fifty deliveries.
+      // Every broadcast is one event per phone: at fifty players this timer is
+      // the difference between fitting the 100/s plan and being cut off.
       broadcast("board", { scores: scoresRef.current, progress: progressRef.current });
-    }, 2000);
+    }, 4000);
   }
 
   /** Move one seat from its window into the next question of its race. */
@@ -254,10 +289,16 @@ export default function HostPage() {
     const h = heistRef.current;
     const game = gameRef.current;
     if (!race || !game) return;
+    // After the clock, a delayed packet must not reopen a question.
+    if (phaseRef.current !== "live") return;
     // In a classic race there is no heist seat; in a heist race there must be.
     if (h && !h.players[name]) return;
     const len = race.list.length;
     const q = paceRef.current[name] ?? 0;
+    // True only when this seat is being handed a new question, not when a retry
+    // repeats the one it already holds: a repeat must not reset the clock the
+    // speed bonus is measured from.
+    const newQuestion = paceRef.current[name] !== q;
     // Remember that this seat has been paced, even before it answers, so the
     // recovery sweeper does not hand it the same first question every 8 s.
     paceRef.current[name] = q;
@@ -281,20 +322,39 @@ export default function HostPage() {
       return;
     }
     // The next question's speed bonus starts when the seat actually sees it.
-    qStartRef.current[name] = Date.now();
+    if (newQuestion) qStartRef.current[name] = Date.now();
     queuePace({ to: name, kind: "question", r: q, lap: lapOf(q, len) });
   }
 
   /** Send the seats their messages together, a few times a second at most. */
-  function queuePace(payload: Record<string, unknown>) {
-    paceQueueRef.current.push(payload);
+  function flushPacesSoon() {
     if (paceTimerRef.current) return;
     paceTimerRef.current = setTimeout(() => {
       paceTimerRef.current = null;
       const list = paceQueueRef.current;
       paceQueueRef.current = [];
       if (list.length) broadcast("paces", list);
-    }, 1000);
+      // 1.5 s: every batch is one event per phone, and 50 phones is the plan's
+      // whole budget. Question delivery stays well inside the 15 s window.
+    }, 1500);
+  }
+
+  function queuePace(payload: Record<string, unknown>) {
+    paceQueueRef.current.push(payload);
+    flushPacesSoon();
+  }
+
+  /**
+   * One seat's private feedback, batched with the paces.
+   *
+   * A `heist-note` is a broadcast like any other: fifty separate notes in a
+   * raid rush are fifty events for every phone and can close the channel. One
+   * batched packet carries every note in the room, and each phone keeps the
+   * ones addressed to it.
+   */
+  function noteSeat(to: string, text: string) {
+    paceQueueRef.current.push({ to, note: text });
+    flushPacesSoon();
   }
 
   /** Score one answered question for one seat, right now, silently. */
@@ -303,19 +363,21 @@ export default function HostPage() {
     const h = heistRef.current;
     const game = gameRef.current;
     if (!race || !game) return;
+    // An answer that lands after the finish must not score or queue a question.
+    if (phaseRef.current !== "live") return;
     if (h && !h.players[name]) {
-      safeSend(game, { type: "broadcast", event: "heist-note", payload: { to: name, text: "Tävlingen startade innan du kom med — du är inte med i den här omgången. Vänta på nästa." } });
+      noteSeat(name, "Tävlingen startade innan du kom med — du är inte med i den här omgången. Vänta på nästa.");
       return;
     }
     if (paceRef.current[name] === undefined) paceRef.current[name] = 0;
     if (q !== paceRef.current[name]) {
       // An old screen or a double click: hand back the seat's real state.
-      safeSend(game, { type: "broadcast", event: "heist-note", payload: { to: name, text: "Skärmen hade hakat upp sig — din fråga ligger här nu." } });
+      noteSeat(name, "Skärmen hade hakat upp sig — din fråga ligger här nu.");
       sendPace(name);
       return;
     }
     if (betweenRef.current.has(name)) {
-      safeSend(game, { type: "broadcast", event: "heist-note", payload: { to: name, text: "Svaret är redan räknat — fortsätt till nästa fråga." } });
+      noteSeat(name, "Svaret är redan räknat — fortsätt till nästa fråga.");
       return;
     }
     const real = quizRef.current?.questions[q];
@@ -360,6 +422,52 @@ export default function HostPage() {
     const supabase = supabaseRef.current;
 
     let disposed = false;
+    // A dead realtime channel is rebuilt from scratch rather than trusted to
+    // heal itself: the host is the only subscriber to `in-${pin}`, so a closed
+    // inbox means every answer in the room silently disappears.
+    let rebuildTimer: ReturnType<typeof setTimeout> | null = null;
+    let stableTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRebuild = () => {
+      if (disposed || rebuildTimer) return;
+      // Back off when the server keeps refusing: a rate-limited project must
+      // not be hammered with a new channel every 2.5 seconds.
+      const attempt = rebuildAttemptsRef.current++;
+      const delay = Math.min(30000, 2500 * 2 ** Math.min(attempt, 4));
+      rebuildTimer = setTimeout(() => {
+        rebuildTimer = null;
+        if (!disposed) setRoomEpoch((n) => n + 1);
+      }, delay);
+    };
+    const onStatus = (status: string) => {
+      if (disposed) return;
+      if (status === "SUBSCRIBED") {
+        setRoomDown(false);
+        // Only a channel that stays up for ten seconds counts as healthy; a
+        // flapping one must not reset the backoff on every brief subscribe.
+        if (!stableTimer) {
+          stableTimer = setTimeout(() => {
+            stableTimer = null;
+            rebuildAttemptsRef.current = 0;
+          }, 10000);
+        }
+        // A rebuilt channel remembers nothing about what was open, so the room
+        // gets its current state again instead of waiting for the next repeat.
+        // Both channels report SUBSCRIBED, so these are throttled to one each.
+        if (phaseRef.current === "live") {
+          if (Date.now() - lastMatchAtRef.current > 1000) publishMatch();
+        } else if (Date.now() - lastStateSyncRef.current > 1000) {
+          lastStateSyncRef.current = Date.now();
+          sendCurrentState();
+        }
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        setRoomDown(true);
+        if (stableTimer) {
+          clearTimeout(stableTimer);
+          stableTimer = null;
+        }
+        scheduleRebuild();
+      }
+    };
     const lobby = supabase.channel(`lobby-${pin}`, { config: HOST_PRESENCE_CONFIG });
     const syncPlayers = () => {
       const entries = onlinePlayerEntries(lobby.presenceState());
@@ -367,6 +475,12 @@ export default function HostPage() {
       for (const e of entries) keens[e.name] = e.keen;
       keensRef.current = keens;
       setPlayers(entries.map((e) => e.name));
+      // The waiting room is still open during a match, so someone typing the
+      // PIN a minute late lands here. Hand them the start they missed.
+      if (startedRef.current && phaseRef.current !== "end" && Date.now() - lateStartRef.current > 5000) {
+        lateStartRef.current = Date.now();
+        announceStart(modeRef.current);
+      }
     };
     // join/leave arrive the moment someone joins, sync only afterwards
     lobby.on("presence", { event: "sync" }, syncPlayers);
@@ -376,10 +490,6 @@ export default function HostPage() {
     lobby.on("broadcast", { event: "pos" }, (msg: any) => {
       const who = (msg.payload as { name?: string } | null)?.name;
       if (who) setPlayers((prev) => (prev.includes(who) ? prev : [...prev, who]));
-    });
-    // Answer students who type the PIN, so joining does not depend on presence.
-    lobby.on("broadcast", { event: LOBBY_PING }, () => {
-      safeSend(lobby, { type: "broadcast", event: LOBBY_PONG, payload: { pin } });
     });
     const joinLobby = () => {
       lobby.subscribe((status: string) => {
@@ -412,7 +522,12 @@ export default function HostPage() {
       // `choices` is the current shape — a question may have several right
       // answers — while `choice` is what the flashcard battle still sends.
       const picked = Array.isArray(choices) ? choices : typeof choice === "number" ? [choice] : [];
-      if (raceRef.current && typeof q === "number" && name) {
+      if (!name) return;
+      // In-flight taps after the finish (or before the first question) must not
+      // score, publish a board or queue a pace that flips the end screen back.
+      if (phaseRef.current === "end") return;
+      if (!raceRef.current && phaseRef.current === "lobby") return;
+      if (raceRef.current && typeof q === "number") {
         // Racing: this seat's answer is scored by itself, right now — the
         // client is told what was right in a private pace reply.
         answersRef.current[name] = { choices: picked, t: Date.now() };
@@ -450,7 +565,7 @@ export default function HostPage() {
       if (!h || !name || !action) return;
       const live = phaseRef.current === "live";
       if (!live && phaseRef.current !== "question" && phaseRef.current !== "reveal") {
-        safeSend(game, { type: "broadcast", event: "heist-note", payload: { to: name, text: "Matchen är inte igång." } });
+        noteSeat(name, "Matchen är inte igång.");
         return;
       }
       // ── The action window is the gate ──────────────────────────────────
@@ -465,26 +580,19 @@ export default function HostPage() {
           ? Date.now() <= classicWindowRef.current + 500
           : true;
       if (!inWindow) {
-        safeSend(game, { type: "broadcast", event: "heist-note", payload: { to: name, text: live ? "Fönstret har stängt — svara på nästa fråga för att öppna ett nytt." : "Fönstret har stängt — vänta på nästa fråga." } });
+        noteSeat(name, live ? "Fönstret har stängt — svara på nästa fråga för att öppna ett nytt." : "Fönstret har stängt — vänta på nästa fråga.");
         return;
       }
       // A chest is a between-questions decision, and the Cyber Hack drill is a
       // reward for finishing one. Both are refused outside the reveal even if
       // a stale client still shows the button.
       if (!live && (action.kind === "chest" || action.kind === "hack") && phaseRef.current !== "reveal") {
-        safeSend(game, {
-          type: "broadcast",
-          event: "heist-note",
-          payload: {
-            to: name,
-            text: action.kind === "chest" ? "Kistan öppnas mellan frågorna." : "Hacket öppnas mellan frågorna.",
-          },
-        });
+        noteSeat(name, action.kind === "chest" ? "Kistan öppnas mellan frågorna." : "Hacket öppnas mellan frågorna.");
         return;
       }
       const result = applyAction(h, name, action, Date.now());
       if (!result.ok) {
-        safeSend(game, { type: "broadcast", event: "heist-note", payload: { to: name, text: result.error } });
+        noteSeat(name, result.error);
         return;
       }
       // A chest is the room's moment: the board goes out first, then the pull
@@ -497,40 +605,66 @@ export default function HostPage() {
     });
     inbox.on("broadcast", { event: "sync" }, (msg: any) => {
       const qz = quizRef.current;
-      if (heistRef.current) {
+      const who = (msg?.payload as { name?: string } | null)?.name;
+      // Fifty phones asking at once used to get a heist snapshot, a full sheet,
+      // the whole progress board and a pace each — thousands of deliveries
+      // before question one, which is how a channel gets rate-limited into
+      // silence. One throttled answer per burst is enough: the room already
+      // repeats the sheet and the open question on timers.
+      if (heistRef.current && Date.now() - lastHeistSyncRef.current > 2500) {
+        lastHeistSyncRef.current = Date.now();
         safeSend(game, { type: "broadcast", event: "heist", payload: heistRef.current });
       }
-      // A race seat rejoining mid-match gets the shared clock, the question
-      // sheet (answers stripped) and its own place in the race back.
-      const who = (msg?.payload as { name?: string } | null)?.name;
+      // A race seat rejoining mid-match gets the shared clock and the question
+      // sheet (answers stripped) back, plus its own place in the race.
       const race = raceRef.current;
       if (race && who && phaseRef.current === "live") {
-        // The room already repeats the sheet every few seconds; answering every
-        // sync with another full copy would undo that saving.
-        if (Date.now() - lastMatchAtRef.current > 600) publishMatch();
-        if (progressRef.current) safeSend(game, { type: "broadcast", event: "progress", payload: progressRef.current });
+        if (Date.now() - lastMatchAtRef.current > 2500) publishMatch();
         // A race seat is anyone on the sheet: the heist modes also need a seat
         // in the economy, a classic race does not.
-        if (raceRef.current && (!heistRef.current || heistRef.current.players[who])) {
-          sendPace(who);
-        } else if (heistRef.current) {
-          safeSend(game, { type: "broadcast", event: "heist-note", payload: { to: who, text: "Tävlingen startade innan du kom med — du är inte med i den här omgången. Vänta på nästa." } });
+        if (!heistRef.current || heistRef.current.players[who]) {
+          // Three syncs per phone must not mean three paces: one is enough.
+          if (Date.now() - (lastSyncPaceRef.current[who] ?? 0) > 2500) {
+            lastSyncPaceRef.current[who] = Date.now();
+            sendPace(who);
+          }
+        } else {
+          noteSeat(who, "Tävlingen startade innan du kom med — du är inte med i den här omgången. Vänta på nästa.");
         }
+        return;
       }
       if (!qz) return;
-      sendCurrentState();
+      // Classic repeats the open question itself every five seconds; a sync
+      // burst only needs one of them.
+      if (Date.now() - lastStateSyncRef.current > 1500) {
+        lastStateSyncRef.current = Date.now();
+        sendCurrentState();
+      }
     });
-    inbox.subscribe();
-    game.subscribe();
+    // PIN check for /play. It arrives on the host-only inbox and is answered
+    // on the asker's private topic, so one reply wakes exactly one phone.
+    inbox.on("broadcast", { event: "hello" }, (msg: any) => {
+      const nonce = (msg?.payload as { nonce?: string } | null)?.nonce;
+      if (typeof nonce !== "string" || !/^[a-z0-9]{6,40}$/i.test(nonce)) return;
+      const reply = supabase.channel(`check-${pin}-${nonce}`);
+      void reply.httpSend("pong", { pin }).then(
+        () => supabase.removeChannel(reply),
+        () => supabase.removeChannel(reply)
+      );
+    });
+    inbox.subscribe(onStatus);
+    game.subscribe(onStatus);
     gameRef.current = game;
 
     return () => {
       disposed = true;
+      if (rebuildTimer) clearTimeout(rebuildTimer);
+      if (stableTimer) clearTimeout(stableTimer);
       supabase.removeChannel(lobby);
       supabase.removeChannel(game);
       supabase.removeChannel(inbox);
     };
-  }, [pin]);
+  }, [pin, roomEpoch]);
 
   // The clock still runs down, but it is no longer the only way out.
   useEffect(() => {
@@ -810,10 +944,13 @@ export default function HostPage() {
       if (phaseRef.current !== "live") return;
       publishMatch();
       // A phone that subscribed after the first pacing, or missed its own
-      // message, gets it here even after its sync attempts have run out.
+      // message, gets it here even after its sync attempts have run out. A seat
+      // with no progress at all may have lost that first packet even though we
+      // recorded sending it, so it is paced again — repeats are idempotent.
       for (const seat of rosterRef.current) {
-        if (paceRef.current[seat] !== undefined) continue;
         if (heistRef.current && !heistRef.current.players[seat]) continue;
+        const neverAnswered = !progressRef.current[seat] && !betweenRef.current.has(seat);
+        if (paceRef.current[seat] !== undefined && !neverAnswered) continue;
         sendPace(seat);
       }
     }, 10000);
@@ -846,6 +983,7 @@ export default function HostPage() {
 
   useEffect(() => () => {
     if (questionStartTimerRef.current) clearTimeout(questionStartTimerRef.current);
+    if (heistTimerRef.current) clearTimeout(heistTimerRef.current);
   }, []);
 
   function next() {
@@ -945,8 +1083,34 @@ export default function HostPage() {
       setEndStats(stats);
     }
     broadcast("end", { scores: scoresRef.current, mint: mintByName, stats });
+    // Nothing queued for a seat may land after the end screen.
+    if (paceTimerRef.current) {
+      clearTimeout(paceTimerRef.current);
+      paceTimerRef.current = null;
+    }
+    paceQueueRef.current = [];
     phaseRef.current = "end";
     setPhase("end");
+  }
+
+  if (loadError) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-20 text-center">
+        <p className="text-lg font-bold text-white">Kunde inte ladda frågesporten</p>
+        <p className="mt-1 text-sm text-slate-400">
+          Det ser ut som ett tillfälligt serverfel — quizen finns kvar. Försök igen om en stund.
+        </p>
+        <Button
+          className="mt-5"
+          onClick={() => {
+            setLoadError(false);
+            setLoadAttempt((n) => n + 1);
+          }}
+        >
+          Försök igen
+        </Button>
+      </div>
+    );
   }
 
   if (missing) {
@@ -1007,6 +1171,15 @@ export default function HostPage() {
           )}
           {phase === "live" && matchEndsAt && (
             <MatchClockChip endsAt={matchEndsAt} minutes={matchMinutes} className="hidden sm:inline-flex" />
+          )}
+          {roomDown && (
+            <span
+              title="Spelrummets anslutning tappades — den återupprättas automatiskt"
+              className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-extrabold text-amber-200"
+            >
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-300" />
+              Ansluter igen…
+            </span>
           )}
           <span className="rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-1 font-mono text-xs font-extrabold tracking-widest text-indigo-200">
             <span data-no-translate>{pin}</span>
