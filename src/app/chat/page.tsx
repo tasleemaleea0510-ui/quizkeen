@@ -2,7 +2,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { getChatHub, getChat, sendTo, requestChat, respondChat } from "./actions";
+import { getChatHub, getChat, sendTo, requestChat, respondChat, toggleReaction, reportMessage } from "./actions";
+import { CHAT_REACTIONS } from "@/lib/chat-reactions";
 import EmojiPicker from "@/components/emoji-picker";
 import PageHeader, { HeaderStat } from "@/components/page-header";
 import {
@@ -10,11 +11,13 @@ import {
   Ban,
   Bell,
   Check,
+  Flag,
   Lock,
   MessageCircle,
   MessageSquare,
   Search,
   Send,
+  SmilePlus,
   UserPlus,
   Users,
   X,
@@ -26,7 +29,8 @@ const QUICK_PHRASES = ["Hej!", "Bra spelat!", "Tack!", "Är du redo?", "Ses i kl
 /** The server trims a message at 500 characters; the composer counts the same. */
 const MAX_LEN = 500;
 
-type Msg = { id: string; from: string; text: string; createdAt: string; pending?: boolean };
+type Reaction = { emoji: string; count: number; mine: boolean };
+type Msg = { id: string; from: string; text: string; createdAt: string; pending?: boolean; reactions?: Reaction[] };
 type Convo = { chan: string; label: string; badge: string; group: string };
 
 /** "14:07" in the reader's own locale. */
@@ -62,6 +66,11 @@ export default function ChatPage() {
   const [showQuickBar, setShowQuickBar] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
   const [sending, setSending] = useState(false);
+  // Which message has its reaction row open, and which one is being reported.
+  const [reactFor, setReactFor] = useState<string | null>(null);
+  const [reportFor, setReportFor] = useState<string | null>(null);
+  const [reportWhy, setReportWhy] = useState("");
+  const [msgFilter, setMsgFilter] = useState("");
   const boxRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -124,6 +133,9 @@ export default function ChatPage() {
     setMsgs([]);
     setAtBottom(true);
     setShowQuickBar(false);
+    setMsgFilter("");
+    setReactFor(null);
+    setReportFor(null);
     if (!chan) return;
     const current = chan;
     let on = true;
@@ -288,6 +300,49 @@ export default function ChatPage() {
   const me = hub.username as string;
   const mutedHere = Boolean(hub.muted) && !(chan ?? "").startsWith("STU|");
   const incoming = hub.reqs.filter((r: any) => r.to === me && r.status === "PENDING");
+  // Searching inside the open conversation, so a long class chat can be read
+  // back without scrolling for a minute.
+  const needle = msgFilter.trim().toLowerCase();
+  const shown = needle
+    ? msgs.filter((m) => m.text.toLowerCase().includes(needle) || m.from.toLowerCase().includes(needle))
+    : msgs;
+
+  /** Add or remove one reaction, then pull the authoritative counts. */
+  async function react(messageId: string, emoji: string) {
+    setReactFor(null);
+    // Optimistic flip: the count moves under the finger instead of after a
+    // round trip, and the next poll corrects it if the server disagreed.
+    setMsgs((list) =>
+      list.map((m) => {
+        if (m.id !== messageId) return m;
+        const rows = m.reactions ? [...m.reactions] : [];
+        const at = rows.findIndex((r) => r.emoji === emoji);
+        if (at >= 0) {
+          const row = rows[at];
+          const count = row.mine ? row.count - 1 : row.count + 1;
+          if (count <= 0) rows.splice(at, 1);
+          else rows[at] = { emoji, count, mine: !row.mine };
+        } else {
+          rows.push({ emoji, count: 1, mine: true });
+        }
+        return { ...m, reactions: rows.sort((a, b) => b.count - a.count) };
+      })
+    );
+    const r = await toggleReaction(messageId, emoji).catch(() => ({ ok: false as const, info: "" }));
+    if (r && r.ok === false && r.info) setInfo(r.info);
+    if (chan) {
+      const fresh = await getChat(chan).catch(() => null);
+      if (fresh) setMsgs(fresh);
+    }
+  }
+
+  async function sendReport(messageId: string) {
+    const why = reportWhy;
+    setReportFor(null);
+    setReportWhy("");
+    const r = await reportMessage(messageId, why).catch(() => ({ ok: false as const, info: "" }));
+    setInfo(r && r.info ? r.info : "Rapporten kunde inte skickas.");
+  }
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-10">
@@ -469,13 +524,29 @@ export default function ChatPage() {
         <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 lg:col-span-2">
           {chan ? (
             <>
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
                 <div className="min-w-0">
                   <span className="block truncate text-base font-bold text-white">{chanLabel}</span>
                   <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                    {msgs.length} meddelanden · uppdateras automatiskt
+                    {shown.length}
+                    {needle ? ` av ${msgs.length}` : ""} meddelanden · uppdateras automatiskt
                   </span>
                 </div>
+                <label className="flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1.5">
+                  <Search className="h-3.5 w-3.5 text-slate-500" />
+                  <input
+                    value={msgFilter}
+                    onChange={(e) => setMsgFilter(e.target.value)}
+                    placeholder="Sök i senaste 100…"
+                    aria-label="Sök bland de senaste 100 meddelandena"
+                    className="w-32 bg-transparent text-xs text-white placeholder:text-slate-500 focus:outline-none sm:w-44"
+                  />
+                  {msgFilter && (
+                    <button onClick={() => setMsgFilter("")} aria-label="Rensa sökning" className="text-slate-500 hover:text-white">
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </label>
               </div>
 
               <div className="relative">
@@ -488,14 +559,17 @@ export default function ChatPage() {
                   }}
                   className="mt-3 h-[26rem] space-y-1 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/70 p-4"
                 >
-                  {msgs.length === 0 && (
+                  {shown.length === 0 && (
                     <p className="py-10 text-center text-xs text-slate-500">
-                      Inga meddelanden ännu i den här chatten.
+                      {msgs.length === 0 ? "Inga meddelanden ännu i den här chatten." : `Inget matchar "${msgFilter.trim()}".`}
                     </p>
                   )}
 
-                  {msgs.map((m, i) => {
-                    const prev = msgs[i - 1];
+                  {shown.map((m, i) => {
+                    // The visible list, not the full one: while a search filters
+                    // the transcript, the bubble above a message is the one the
+                    // reader can actually see, not the one hidden by the filter.
+                    const prev = shown[i - 1];
                     const mine = m.from === me;
                     // A new day starts a divider; the same sender within five
                     // minutes continues the same bubble stack.
@@ -533,6 +607,105 @@ export default function ChatPage() {
                             <p className="whitespace-pre-wrap break-words leading-relaxed" data-no-translate>
                               {m.text}
                             </p>
+
+                            {/* reactions + report: the small social layer under a bubble */}
+                            {!m.pending && (
+                              <div className="mt-1 flex flex-wrap items-center gap-1">
+                                {(m.reactions ?? []).map((r) => (
+                                  <button
+                                    key={r.emoji}
+                                    type="button"
+                                    onClick={() => react(m.id, r.emoji)}
+                                    aria-pressed={r.mine}
+                                    aria-label={`Reagera med ${r.emoji}`}
+                                    className={cn(
+                                      "rounded-full border px-1.5 py-px text-[10px] font-bold leading-5 transition-colors",
+                                      r.mine
+                                        ? "border-white/40 bg-white/20 text-white"
+                                        : mine
+                                          ? "border-indigo-300/30 bg-indigo-900/50 text-indigo-100 hover:bg-indigo-800/60"
+                                          : "border-white/10 bg-slate-950/50 text-slate-300 hover:border-white/25"
+                                    )}
+                                  >
+                                    <span data-no-translate>{r.emoji}</span> {r.count}
+                                  </button>
+                                ))}
+                                <button
+                                  type="button"
+                                  onClick={() => setReactFor((id) => (id === m.id ? null : m.id))}
+                                  aria-label="Lägg till reaktion"
+                                  aria-expanded={reactFor === m.id}
+                                  className={cn(
+                                    "grid h-5 w-5 place-items-center rounded-full transition-colors",
+                                    mine ? "text-indigo-200/70 hover:bg-white/15 hover:text-white" : "text-slate-500 hover:bg-white/10 hover:text-slate-200"
+                                  )}
+                                >
+                                  <SmilePlus className="h-3 w-3" />
+                                </button>
+                                {!mine && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReportFor((id) => (id === m.id ? null : m.id));
+                                      setReportWhy("");
+                                    }}
+                                    aria-label="Rapportera meddelandet"
+                                    aria-expanded={reportFor === m.id}
+                                    className="grid h-5 w-5 place-items-center rounded-full text-slate-500 transition-colors hover:bg-red-500/20 hover:text-red-300"
+                                  >
+                                    <Flag className="h-3 w-3" />
+                                  </button>
+                                )}
+                              </div>
+                            )}
+
+                            {reactFor === m.id && (
+                              <div className={cn("mt-1 flex flex-wrap gap-0.5 rounded-lg border p-1", mine ? "border-white/20 bg-indigo-900/50" : "border-slate-700 bg-slate-950/80")}>
+                                {CHAT_REACTIONS.map((emoji) => (
+                                  <button
+                                    key={emoji}
+                                    type="button"
+                                    onClick={() => react(m.id, emoji)}
+                                    aria-label={`Reagera med ${emoji}`}
+                                    className="grid h-7 w-7 place-items-center rounded-md text-base transition-colors hover:bg-white/15"
+                                  >
+                                    <span data-no-translate>{emoji}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            {reportFor === m.id && (
+                              <div className="mt-1 w-64 max-w-full rounded-lg border border-red-400/30 bg-red-950/40 p-2">
+                                <p className="mb-1 flex items-center gap-1 text-[10px] font-bold text-red-200">
+                                  <Flag className="h-3 w-3" /> Rapportera till personalen
+                                </p>
+                                <input
+                                  value={reportWhy}
+                                  onChange={(e) => setReportWhy(e.target.value)}
+                                  placeholder="Varför? (valfritt)"
+                                  maxLength={300}
+                                  className="w-full rounded-md border border-white/10 bg-slate-950 px-2 py-1 text-xs text-white placeholder:text-slate-500 focus:border-red-400 focus:outline-none"
+                                />
+                                <div className="mt-1 flex gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => sendReport(m.id)}
+                                    className="rounded-md bg-red-600 px-2 py-1 text-[10px] font-extrabold text-white hover:bg-red-500"
+                                  >
+                                    Skicka rapport
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setReportFor(null)}
+                                    className="rounded-md bg-slate-800 px-2 py-1 text-[10px] font-bold text-slate-300 hover:bg-slate-700"
+                                  >
+                                    Avbryt
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
                             <p
                               className={cn(
                                 "mt-0.5 text-right text-[9px] tabular-nums",

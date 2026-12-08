@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Crown, Sparkles, Tag } from "lucide-react";
+import { Award, Crown, Sparkles, Tag } from "lucide-react";
 import { getKeenView } from "./_data";
 import CoinCounter from "@/components/keens/coin-counter";
 import KeensTabs from "@/components/keens/keens-tabs";
 import KeenAvatar from "@/components/keens/keen-avatar";
 import { KEEN_BY_ID, RARITY_META, TOTAL_KEENS, collectorRank, type Keen } from "@/lib/keens";
+import { ACHIEVEMENTS, unlockedAchievements } from "@/lib/keen-achievements";
 import { getWornKeen } from "@/lib/worn-server";
 
 /**
@@ -26,6 +27,7 @@ export default async function KeensLayout({ children }: { children: React.ReactN
   const distinct = state?.distinct ?? 0;
   const percent = state ? Math.round((distinct / TOTAL_KEENS) * 100) : 0;
   const rank = collectorRank(state?.owned ?? {});
+  const badges = state ? unlockedAchievements(state) : 0;
   const worn = await getWornKeen();
   const circumference = 2 * Math.PI * 22;
 
@@ -151,6 +153,16 @@ export default async function KeensLayout({ children }: { children: React.ReactN
             Dubbletter
             <span data-no-translate className="text-slate-500">{state?.dupes ?? 0}</span>
           </span>
+          <Link
+            href="/keens/achievements"
+            className="flex items-center gap-1.5 rounded-full border border-fuchsia-400/25 bg-fuchsia-500/10 px-2.5 py-1 text-[11px] font-bold text-fuchsia-200 transition-colors hover:bg-fuchsia-500/20"
+          >
+            <Award className="h-3 w-3" />
+            Märken
+            <span data-no-translate className="text-fuchsia-300/70">
+              {badges}/{ACHIEVEMENTS.length}
+            </span>
+          </Link>
           {worn && (
             <span className="flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/10 py-1 pl-1 pr-2.5 text-[11px] font-bold text-emerald-200">
               <KeenAvatar keen={worn} size={20} className="shrink-0" />

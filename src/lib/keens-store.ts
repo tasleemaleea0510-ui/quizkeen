@@ -25,6 +25,7 @@ import {
   KEEN_BY_ID,
   OBTAINABLE_KEEN_IDS,
   PACK_BY_ID,
+  PACK_OPEN_IDS,
   packInSeason,
   RARITY_META,
   dayKey,
@@ -402,12 +403,25 @@ export type KeenState = {
   distinct: number;
   /** Spare copies you could sell, i.e. everything above one of each. */
   dupes: number;
+  /** Pack openings, excluding market buys and sales that also write a row. */
+  packsOpened: number;
+  /** Pack openings since local midnight — what the "five in a day" badge reads. */
+  packsToday: number;
   total: number;
   recent: { keenId: string; rarity: Rarity; isNew: boolean; refund: number; packId: string; at: string }[];
 };
 
 export async function loadKeenState(profileId: string): Promise<KeenState> {
-  const [profile, rows, recent] = await Promise.all([
+  // Local midnight, the same boundary the daily quests and the free pack use.
+  const dayStart = new Date();
+  dayStart.setHours(0, 0, 0, 0);
+
+  // A market trade and a staff gift also write a KeenOpen row, but neither is
+  // a pack opening: only the shop's own pack ids may tick the pack badges or
+  // the daily pack quest.
+  const packRows = { profileId, packId: { in: PACK_OPEN_IDS } };
+
+  const [profile, rows, recent, packOpens, packOpensToday] = await Promise.all([
     prisma.profile.findUnique({ where: { id: profileId }, select: VIEWER_SELECT }),
     prisma.profileKeen.findMany({ where: { profileId }, select: { keenId: true, count: true } }),
     prisma.keenOpen.findMany({
@@ -416,6 +430,15 @@ export async function loadKeenState(profileId: string): Promise<KeenState> {
       take: 14,
       select: { keenId: true, rarity: true, isNew: true, refund: true, packId: true, createdAt: true },
     }),
+    // A pack writes one KeenOpen row per pull, all in one transaction, and
+    // Postgres' now() is the transaction's start — so every pull from the same
+    // open shares a createdAt. Grouping by it counts packs bought instead of
+    // cards received: one five-pack is one open, not five. Counting rows here
+    // was what made "five packs in a day" unlock after a single purchase.
+    prisma.keenOpen.groupBy({ by: ["createdAt"], where: packRows }).catch(() => []),
+    prisma.keenOpen
+      .groupBy({ by: ["createdAt"], where: { ...packRows, createdAt: { gte: dayStart } } })
+      .catch(() => []),
   ]);
 
   // Every collection starts with the starter set. Seeding it here, rather than
@@ -452,6 +475,8 @@ export async function loadKeenState(profileId: string): Promise<KeenState> {
     owned,
     distinct,
     dupes,
+    packsOpened: packOpens.length,
+    packsToday: packOpensToday.length,
     total: TOTAL_KEENS,
     recent: recent.map((r) => ({
       keenId: r.keenId,
@@ -473,13 +498,11 @@ export async function topCollectors(take = 5) {
     where: { keenId: { in: OBTAINABLE_KEEN_IDS } },
   });
 
-  const ids = [...grouped]
-    .sort((a, b) => b._count._all - a._count._all)
-    .slice(0, take * 3)
-    .map((g) => g.profileId);
-
+  // Every collector, not the first `take * 3` ids: hidden accounts are only
+  // known after the profile read, and slicing before it could leave fewer than
+  // ten visible people on a board that promises ten.
   const profiles = await prisma.profile.findMany({
-    where: { id: { in: ids }, shadowed: false },
+    where: { id: { in: grouped.map((g) => g.profileId) }, shadowed: false },
     select: { id: true, username: true, role: true },
   });
 

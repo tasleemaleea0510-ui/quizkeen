@@ -377,6 +377,15 @@ export function seasonEndsAt(pack: Pack, now: Date = new Date()): number | null 
   return probe.getTime();
 }
 
+/**
+ * The pack ids that are actual shop packs, the free one included.
+ *
+ * A gift (`gava`) and a market trade (`marknad`) also write a KeenOpen row, but
+ * neither is an opening: counting every row that is not `marknad` still let a
+ * staff gift tick a student's pack quest and pack badges.
+ */
+export const PACK_OPEN_IDS: string[] = PACKS.map((p) => p.id);
+
 export const SHELF_PACKS: Pack[] = PACKS.filter((p) => !p.free && !p.hidden && packInSeason(p));
 export const HIDDEN_PACKS: Pack[] = PACKS.filter(
   (p) => !p.free && (p.hidden || !packInSeason(p))

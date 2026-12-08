@@ -66,9 +66,12 @@ import {
   ownerKeenVault,
   ownerGiveKeen,
   ownerTakeKeen,
+  getKeenOps,
+  deleteStaffChat,
+  resolveOwnerMessage,
 } from "../actions";
 import { SeatBadge, SeatLocked, useConsoleSeat } from "../../components/seat-guard";
-import { KEEN_CATALOGUE, KEEN_SHELVES, RARITY_LABEL, keenArtSrc } from "../../lib/keen-catalogue";
+import { KEEN_CATALOGUE, KEEN_BY_ID, KEEN_SHELVES, RARITY_LABEL, keenArtSrc } from "../../lib/keen-catalogue";
 import { countryName, flagFor } from "../../lib/geo";
 import {
   Crown,
@@ -135,7 +138,7 @@ type User = {
   ipCountryCode: string | null;
 };
 
-type TabId = "stats" | "powers" | "requests" | "chatspy" | "chat" | "users" | "broadcast" | "codes" | "log" | "help";
+type TabId = "stats" | "powers" | "requests" | "chatspy" | "chat" | "keens" | "users" | "broadcast" | "codes" | "log" | "help";
 
 /** How long a sändning may run. `null` = until somebody stops it. */
 const DURATIONS: { label: string; minutes: number | null }[] = [
@@ -157,6 +160,7 @@ const TABS: { id: TabId; Icon: typeof Crown; label: string }[] = [
   { id: "requests", Icon: Pray, label: "Ban-begäranden" },
   { id: "chatspy", Icon: Detective, label: "Chatspaning" },
   { id: "chat", Icon: ChatIcon, label: "Stabs-chatt" },
+  { id: "keens", Icon: Gift, label: "Keens" },
   { id: "users", Icon: Users, label: "Användare" },
   { id: "broadcast", Icon: Megaphone, label: "Sändning" },
   { id: "codes", Icon: Keypad, label: "Koder" },
@@ -176,6 +180,18 @@ const RARITY_TONE: Record<string, string> = {
   HEMLIG: "bg-fuchsia-500/20 text-fuchsia-200",
   KROMA: "bg-rose-500/20 text-rose-200",
   MYSTISK: "bg-indigo-500/20 text-indigo-200",
+};
+
+/** Solid bar colours, matching the rarity chips above. */
+const RARITY_BAR: Record<string, string> = {
+  VANLIG: "bg-slate-400",
+  OVANLIG: "bg-emerald-400",
+  SALLSYNT: "bg-sky-400",
+  EPISK: "bg-violet-400",
+  LEGENDARISK: "bg-amber-400",
+  HEMLIG: "bg-fuchsia-400",
+  KROMA: "bg-rose-400",
+  MYSTISK: "bg-indigo-400",
 };
 
 const VAULT_KEENS = KEEN_CATALOGUE;
@@ -224,6 +240,7 @@ export default function OwnerPage() {
   const [lvl, setLvl] = useState("1");
   const [pNote, setPNote] = useState("");
   const [chats, setChats] = useState<any>(null);
+  const [keenOps, setKeenOps] = useState<any>(null);
   const [secret, setSecret] = useState("");
   const [timeMachine, setTimeMachine] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
@@ -340,13 +357,24 @@ export default function OwnerPage() {
     }
   }
 
+  /** Chatspy has its own read; a moderation action must refresh it too. */
+  async function refreshChats() {
+    if (!session) return;
+    try {
+      setChats(await spyOnChats(session));
+    } catch {
+      /* keep the last list */
+    }
+  }
+
   async function load(s: any) {
     if (!s) return;
     try {
-      const [d, ex, pw] = await Promise.all([
+      const [d, ex, pw, ko] = await Promise.all([
         getOwnerData(s),
         getOwnerExtra(s),
         getOwnerPowers(s).catch(() => null),
+        getKeenOps(s).catch(() => null),
       ]);
       if (!d) {
         try {
@@ -360,6 +388,7 @@ export default function OwnerPage() {
       setData(d);
       setExtra(ex);
       if (pw) setPowers(pw);
+      if (ko) setKeenOps(ko);
       // Only adopt the stored text while the owner is not editing it.
       if (!bcDirty.current) setBc(d.settings?.broadcast ?? "");
       if (!codesDirty.current)
@@ -1338,13 +1367,43 @@ export default function OwnerPage() {
                     </h3>
                     <div className="max-h-72 space-y-1 overflow-y-auto pr-1 text-xs">
                       {chats[panel.key].map((m: any) => (
-                        <p key={m.id} className="rounded bg-slate-950/40 px-2 py-1" data-no-translate>
-                          <b className="text-white">{m.from}</b>
-                          {m.about ? ` → ${m.about}` : ""}: {m.text}
-                          <span className="ml-1 text-slate-600">
-                            · {m.at ? new Date(m.at).toLocaleTimeString("sv-SE") : ""}
-                          </span>
-                        </p>
+                        <div
+                          key={m.id}
+                          className={`flex items-start justify-between gap-2 rounded bg-slate-950/40 px-2 py-1 ${
+                            panel.key === "inbox" && m.resolved ? "opacity-50" : ""
+                          }`}
+                        >
+                          <p className="min-w-0 flex-1" data-no-translate>
+                            <b className="text-white">{m.from}</b>
+                            {m.about ? ` → ${m.about}` : ""}: {m.text}
+                            <span className="ml-1 text-slate-600">
+                              {m.channel ? `${m.channel} · ` : ""}
+                              {m.at ? new Date(m.at).toLocaleTimeString("sv-SE") : ""}
+                            </span>
+                          </p>
+                          {panel.key === "inbox" && session && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => run(resolveOwnerMessage(session, m.id, !m.resolved), "Klart").then(refreshChats)}
+                              title={m.resolved ? "Öppna rapporten igen" : "Markera rapporten som klar"}
+                              className="shrink-0 rounded border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300 transition-colors hover:bg-emerald-500/10 disabled:opacity-40"
+                            >
+                              {m.resolved ? "Öppna" : "Klar"}
+                            </button>
+                          )}
+                          {panel.key === "staff" && session && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => run(deleteStaffChat(session, m.id), "Raderat").then(refreshChats)}
+                              title="Radera meddelandet för alla"
+                              className="shrink-0 rounded border border-red-500/30 px-1.5 py-0.5 text-[10px] font-bold text-red-300 transition-colors hover:bg-red-500/10 disabled:opacity-40"
+                            >
+                              Radera
+                            </button>
+                          )}
+                        </div>
                       ))}
                       {chats[panel.key].length === 0 && <p className="text-slate-600">—</p>}
                     </div>
@@ -1363,6 +1422,144 @@ export default function OwnerPage() {
             <div className="mt-4 max-w-2xl">
               <StaffChat s={session} accent="bg-amber-600" />
             </div>
+          </>
+        )}
+
+        {tab === "keens" && (
+          <>
+            <h1 className="gold-title flex items-center gap-2 text-2xl font-extrabold text-amber-300">
+              <Gift className="h-6 w-6" /> KEEN-EKONOMIN
+            </h1>
+            <p className="mt-1 max-w-3xl text-sm text-slate-400">
+              Dagens öppningar, var mynten tar vägen och de största samlingarna. Marknadshandel räknas separat från
+              paketöppningar. Dagssiffrorna gäller sedan midnatt — mynt, kopior och topplistan är totaler.
+            </p>
+
+            {!keenOps ? (
+              <p className="mt-4 text-sm text-slate-500">Kunde inte läsa Keen-datan. Försök igen om en stund.</p>
+            ) : (
+              <>
+                <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  {([
+                    ["Keen-fynd idag", keenOps.stats.opensToday, Gift, "text-emerald-300"],
+                    ["Paket idag", keenOps.stats.packsToday, Gamepad, "text-indigo-300"],
+                    ["Marknad idag", keenOps.stats.marketToday, Coins, "text-amber-300"],
+                    ["Mynt spenderat", keenOps.stats.spentToday, Coins, "text-amber-300"],
+                    ["Återbetalat", keenOps.stats.refundedToday, Refresh, "text-sky-300"],
+                    ["Mynt i cirkulation", keenOps.stats.coinsHeld, Coins, "text-amber-300"],
+                    ["Keen-kopior", keenOps.stats.copies, Cards, "text-fuchsia-300"],
+                    ["Samlare", keenOps.stats.collectors, Users, "text-emerald-300"],
+                  ] as [string, number, typeof Gift, string][]).map(([label, value, Icon, tint]) => (
+                    <div key={label} className="gold-glow rounded-2xl border border-amber-500/20 bg-slate-900/60 p-4">
+                      <p className="flex items-center gap-1.5 text-xs font-bold text-slate-400">
+                        <Icon className={`h-3.5 w-3.5 ${tint}`} /> {label}
+                      </p>
+                      <p className="mt-1 text-2xl font-extrabold tabular-nums text-white">
+                        <CountUp value={Number(value) || 0} />
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="mt-5 grid gap-4 lg:grid-cols-2">
+                  <div className="gold-glow rounded-2xl border border-amber-500/25 bg-slate-900/60 p-4">
+                    <h3 className="mb-3 flex items-center gap-1.5 text-sm font-bold text-amber-300">
+                      <Sparkles className="h-4 w-4" /> Rariteter idag
+                    </h3>
+                    {keenOps.rarities.length === 0 ? (
+                      <p className="text-xs text-slate-500">Inga öppningar idag ännu.</p>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {keenOps.rarities.map((r: any) => (
+                          <div key={r.rarity}>
+                            <div className="flex items-center justify-between text-xs">
+                              <span className={`rounded px-1.5 py-0.5 font-bold ${RARITY_TONE[r.rarity] ?? "bg-slate-500/20 text-slate-200"}`}>
+                                {RARITY_LABEL[r.rarity] ?? r.rarity}
+                              </span>
+                              <span className="font-mono text-[11px] text-slate-400" data-no-translate>
+                                {r.count} · {r.percent}%
+                              </span>
+                            </div>
+                            <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-800">
+                              <div
+                                className={`h-full rounded-full ${RARITY_BAR[r.rarity] ?? "bg-slate-400"}`}
+                                style={{ width: `${Math.max(2, r.percent)}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <p className="mt-3 text-[11px] text-slate-500">
+                      {keenOps.stats.opensToday} Keen-fynd · {keenOps.stats.packsToday} paket ·{" "}
+                      {keenOps.stats.marketToday} marknadshandel
+                    </p>
+                  </div>
+
+                  <div className="gold-glow rounded-2xl border border-amber-500/25 bg-slate-900/60 p-4">
+                    <h3 className="mb-3 flex items-center gap-1.5 text-sm font-bold text-amber-300">
+                      <Crown className="h-4 w-4" /> Största samlingarna
+                    </h3>
+                    {keenOps.top.length === 0 ? (
+                      <p className="text-xs text-slate-500">Ingen har samlat ännu.</p>
+                    ) : (
+                      <ol className="space-y-1.5">
+                        {keenOps.top.map((row: any) => (
+                          <li key={`${row.pos}-${row.username}`} className="flex items-center gap-2 rounded-lg bg-slate-950/40 px-2.5 py-1.5 text-xs">
+                            <span className="w-6 shrink-0 font-mono font-extrabold text-slate-500" data-no-translate>
+                              #{row.pos}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate font-bold text-white" data-no-translate>
+                              {row.username}
+                            </span>
+                            <span className="rounded bg-white/5 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                              {row.role}
+                            </span>
+                            <span className="font-mono text-[11px] font-extrabold text-amber-200" data-no-translate>
+                              {row.count}
+                            </span>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </div>
+                </div>
+
+                <div className="mt-4 gold-glow rounded-2xl border border-amber-500/25 bg-slate-900/60 p-4">
+                  <h3 className="mb-2 flex items-center gap-1.5 text-sm font-bold text-amber-300">
+                    <Clock className="h-4 w-4" /> Senaste öppningarna
+                  </h3>
+                  {keenOps.recent.length === 0 ? (
+                    <p className="text-xs text-slate-500">Inga öppningar ännu.</p>
+                  ) : (
+                    <div className="max-h-64 space-y-1 overflow-y-auto pr-1">
+                      {keenOps.recent.map((m: any) => {
+                        const keen = KEEN_BY_ID[m.keenId];
+                        return (
+                          <div key={m.id} className="flex items-center gap-2 rounded bg-slate-950/40 px-2 py-1 text-xs">
+                            <img src={keenArtSrc(m.keenId)} alt="" className="h-7 w-7 shrink-0 rounded-md object-contain" />
+                            <span className="min-w-0 flex-1 truncate text-slate-300" data-no-translate>
+                              <b className="text-white">{m.username}</b> · {keen?.name ?? m.keenId}
+                            </span>
+                            {m.isNew && (
+                              <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-emerald-300">
+                                NY
+                              </span>
+                            )}
+                            <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${RARITY_TONE[m.rarity] ?? "bg-slate-500/20 text-slate-200"}`}>
+                              {RARITY_LABEL[m.rarity] ?? m.rarity}
+                            </span>
+                            <span className="text-slate-600">
+                              {m.packId === "marknad" ? "marknad" : m.packId} · {new Date(m.at).toLocaleTimeString("sv-SE")}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </>
         )}
 

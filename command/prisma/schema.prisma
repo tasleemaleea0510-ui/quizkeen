@@ -367,3 +367,38 @@ model ChatRequest {
 
   @@index([toUser])
 }
+// Read-only mirrors of the player site's collection tables. The tables already
+// exist in the shared database; Command needs the models only so the owner's
+// economy panel can count opens and show the biggest collections. No migration
+// is involved — `prisma generate` just learns the shapes.
+
+model ProfileKeen {
+  id        String   @id @default(uuid())
+  profileId String
+  keenId    String
+  count     Int      @default(1)
+  firstAt   DateTime @default(now())
+  lastAt    DateTime @default(now())
+
+  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, keenId])
+  @@index([profileId])
+  @@index([keenId])
+}
+
+model KeenOpen {
+  id        String   @id @default(uuid())
+  profileId String
+  username  String
+  packId    String
+  keenId    String
+  rarity    String
+  isNew     Boolean  @default(true)
+  refund    Int      @default(0)
+  spent     Int      @default(0)
+  createdAt DateTime @default(now())
+
+  @@index([profileId, createdAt])
+  @@index([createdAt])
+}

@@ -17,7 +17,7 @@ export const getKeenView = cache(async () => {
 
   const [state, top] = await Promise.all([
     loadKeenState(user.id).catch(() => null),
-    topCollectors().catch(() => [] as KeenTop[]),
+    topCollectors(10).catch(() => [] as KeenTop[]),
   ]);
 
   return { user, profile, state, top };

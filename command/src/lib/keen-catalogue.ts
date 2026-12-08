@@ -43,6 +43,9 @@ export const RARITY_LABEL: Record<string, string> = {
 };
 
 /** Shelves in the order the vault shows them; the label is what staff read. */
+/** Shop pack ids: what a real pack opening writes. Gifts use "gava". */
+export const PACK_OPEN_IDS = ["gratis", "gamer", "halloween"];
+
 export const KEEN_SHELVES: { id: string; label: string }[] = [
   { id: "gamer", label: "Gamer" },
   { id: "halloween", label: "Halloween" },
@@ -75,6 +78,17 @@ export const KEEN_CATALOGUE: KeenEntry[] = [
   { id: "dragonyforest", name: "DragonY (Forest)", rarity: "MYSTISK", pack: "owner", hue: 140, emoji: "🌿" },
   { id: "dragonymoonlight", name: "DragonY (Moonlight)", rarity: "MYSTISK", pack: "owner", hue: 265, emoji: "🌙" },
 ];
+
+/**
+ * The Keens the player site counts in a collection right now.
+ *
+ * Mirrors `isObtainable` in the game: gifts always count, a seasonal pack only
+ * while it is in season. Without this the owner console ranked Halloween
+ * collections in December that the player leaderboard had already dropped.
+ */
+export const OBTAINABLE_KEEN_IDS: string[] = KEEN_CATALOGUE.filter(
+  (k) => k.pack !== "halloween" || new Date().getMonth() === 10
+).map((k) => k.id);
 
 export const KEEN_BY_ID: Record<string, KeenEntry> = Object.fromEntries(
   KEEN_CATALOGUE.map((k) => [k.id, k])

@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { dayKey, type QuestMetric } from "@/lib/quests";
+import { PACK_OPEN_IDS } from "@/lib/keens";
 
 /**
  * How far along a student is with today's quests.
@@ -28,8 +29,10 @@ export async function readQuestProgress(
     prisma.participant
       .count({ where: { studentId: profileId, joinedAt: { gte: since } } })
       .catch(() => 0),
+    // Market purchases, sales and staff gifts write a KeenOpen row too; the
+    // quest is about opening a pack, so only real pack ids may tick it.
     prisma.keenOpen
-      .count({ where: { profileId, createdAt: { gte: since } } })
+      .count({ where: { profileId, packId: { in: PACK_OPEN_IDS }, createdAt: { gte: since } } })
       .catch(() => 0),
     prisma.activity
       .count({ where: { username, action: { startsWith: "PLUGGADE" }, createdAt: { gte: since } } })

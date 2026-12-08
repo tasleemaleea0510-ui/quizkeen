@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Coins, LayoutGrid, Store } from "lucide-react";
+import { Award, Coins, LayoutGrid, Store, Trophy } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const TABS = [
   { href: "/keens", label: "Min samling", icon: LayoutGrid },
   { href: "/keens/packs", label: "Paket", icon: Coins },
   { href: "/keens/market", label: "Marknad", icon: Store },
+  { href: "/keens/achievements", label: "Märken", icon: Award },
+  { href: "/keens/top", label: "Topplista", icon: Trophy },
 ];
 
 export default function KeensTabs({ freeReady, dupes }: { freeReady: boolean; dupes: number }) {

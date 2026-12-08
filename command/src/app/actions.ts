@@ -3,7 +3,7 @@
 import { prisma } from "@/lib/prisma";
 import { createClient } from "@supabase/supabase-js";
 import { adminKeenHolders, giveAdminKeen, giveKeen, takeKeen, ownedKeens } from "@/lib/keen-grant";
-import { ADMIN_KEEN_ID, KEEN_BY_ID } from "@/lib/keen-catalogue";
+import { ADMIN_KEEN_ID, KEEN_BY_ID, OBTAINABLE_KEEN_IDS, PACK_OPEN_IDS } from "@/lib/keen-catalogue";
 import { describeLocation } from "@/lib/geo";
 import { GIFT_COINS, GIFT_COOLDOWN_MS, GIFT_LABEL, GIFT_POPUP, giftWait } from "@/lib/gift";
 import { XP_PER_LEVEL, levelFor, xpForLevel } from "@/lib/levels";
@@ -323,7 +323,11 @@ export async function getOwnerData(s: S) {
     const [users, settings, logRows, quizzes, decks, games, teachers] = await Promise.all([
       prisma.profile.findMany({ orderBy: { createdAt: "desc" } }),
       prisma.adminSettings.findFirst(),
-      prisma.activity.findMany({ orderBy: { createdAt: "desc" }, take: 200 }),
+      prisma.activity.findMany({
+        where: { NOT: { action: { startsWith: "chat-react:" } } },
+        orderBy: { createdAt: "desc" },
+        take: 200,
+      }),
       prisma.quiz.count(),
       prisma.flashcardCollection.count(),
       prisma.gameSession.count(),
@@ -367,7 +371,11 @@ export async function getAdminData(s: S) {
     if (!(await ok(s, "ADMIN"))) return null;
     const [users, logRows, settings, gifts, blocks] = await Promise.all([
       prisma.profile.findMany({ orderBy: { createdAt: "desc" } }),
-      prisma.activity.findMany({ orderBy: { createdAt: "desc" }, take: 100 }),
+      prisma.activity.findMany({
+        where: { NOT: { action: { startsWith: "chat-react:" } } },
+        orderBy: { createdAt: "desc" },
+        take: 100,
+      }),
       prisma.adminSettings.findFirst({ select: { broadcast: true, broadcastUntil: true } }),
       // The two-hour gift cooldown lives in the ledger, so the countdown below
       // is the same one the in-app panel shows — and the same one that blocks it.
@@ -426,7 +434,11 @@ export async function getSecurityData(s: S) {
     if (!(await ok(s, "SECURITY"))) return null;
     const [users, logRows, withheld] = await Promise.all([
       prisma.profile.findMany({ orderBy: { createdAt: "desc" } }),
-      prisma.activity.findMany({ orderBy: { createdAt: "desc" }, take: 100 }),
+      prisma.activity.findMany({
+        where: { NOT: { action: { startsWith: "chat-react:" } } },
+        orderBy: { createdAt: "desc" },
+        take: 100,
+      }),
       ownerAddresses(),
     ]);
     return {
@@ -488,7 +500,9 @@ export async function spyOnChats(s: S) {
         id: m.id,
         from: m.fromUsername,
         about: m.aboutUsername,
-        text: m.message,
+        // The [chatt:<id>] tag is for dedupe, not for reading: strip it from
+        // the staff inbox so a report is a sentence, not a UUID.
+        text: m.message.replace(/\s*\[chatt:[^\]]+\]\s*$/, ""),
         resolved: m.resolved,
         at: time(m.createdAt),
       })),
@@ -505,10 +519,36 @@ export async function spyOnChats(s: S) {
 export async function getStaffChat(s: S, channel: string) {
   try {
     if (!(await ok(s, "STAFF"))) return [];
-    return await prisma.staffChat.findMany({ where: { channel }, orderBy: { createdAt: "asc" }, take: 100 });
+    // Newest hundred, oldest-first for reading: `asc + take` stopped showing
+    // new messages forever once a channel passed a hundred.
+    const rows = await prisma.staffChat.findMany({
+      where: { channel },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    });
+    return rows.reverse();
   } catch {
     return [];
   }
+}
+
+/** Remove one chat message. Staff only; the row is gone from every reader. */
+export async function deleteStaffChat(s: S, id: string) {
+  return withAuth("STAFF", s, async () => {
+    const gone = await prisma.staffChat.deleteMany({ where: { id } });
+    if (!gone.count) return { ok: false, info: "Meddelandet fanns inte längre." };
+    await log("[STAFF]", "raderade ett chattmeddelande");
+    return { ok: true, info: "Meddelandet raderat." };
+  });
+}
+
+/** Close (or reopen) a chat report in the staff inbox. */
+export async function resolveOwnerMessage(s: S, id: string, resolved: boolean) {
+  return withAuth("STAFF", s, async () => {
+    await prisma.ownerMessage.update({ where: { id }, data: { resolved } });
+    await log("[STAFF]", resolved ? "markerade en rapport som klar" : "återöppnade en rapport");
+    return { ok: true, info: resolved ? "Rapporten markerad som klar." : "Rapporten är öppen igen." };
+  });
 }
 
 export async function sendStaffChat(s: S, channel: string, text: string) {
@@ -525,6 +565,131 @@ export async function getChats(s: S, channel: string) {
 }
 export async function sendChat(s: S, channel: string, text: string) {
   return sendStaffChat(s, channel, text);
+}
+
+// ─── Keen economy ───────────────────────────────────────────────────────
+
+/**
+ * The collection economy, for the owner's Keens panel.
+ *
+ * Read-only and deliberately day-scoped: "what happened today" is the question
+ * a live console can answer, while all-time totals are one number that never
+ * changes fast enough to need a screen. `packId: "marknad"` marks a market buy
+ * or sale (also recorded in KeenOpen); those are separated from real pack
+ * openings so the panel does not call a market trade an opened pack.
+ */
+export async function getKeenOps(s: S) {
+  try {
+    if (!(await ok(s, "OWNER"))) return null;
+    const since = new Date();
+    since.setHours(0, 0, 0, 0);
+
+    const [opensToday, packOpens, marketToday, spent, refunded, rarities, recent, grouped, coins, copies] =
+      await Promise.all([
+        prisma.keenOpen.count({ where: { createdAt: { gte: since } } }),
+        // One pack is one transaction, and every pull in it shares the same
+        // createdAt. Counting rows called a five-pack five packs, and counted
+        // a staff gift (packId "gava") as one too.
+        prisma.keenOpen.groupBy({
+          by: ["createdAt"],
+          where: { createdAt: { gte: since }, packId: { in: PACK_OPEN_IDS } },
+        }),
+        prisma.keenOpen.count({ where: { createdAt: { gte: since }, packId: "marknad" } }),
+        prisma.keenOpen.aggregate({ _sum: { spent: true }, where: { createdAt: { gte: since } } }),
+        // Duplicate refunds only: a market sale also stores its proceeds in
+        // `refund`, but that is a payout, not a refund, and mixing them made
+        // the "Återbetalt" card look like the economy was leaking coins.
+        prisma.keenOpen.aggregate({
+          _sum: { refund: true },
+          where: { createdAt: { gte: since }, packId: { not: "marknad" } },
+        }),
+        prisma.keenOpen.groupBy({
+          by: ["rarity"],
+          _count: { _all: true },
+          where: { createdAt: { gte: since } },
+        }),
+        prisma.keenOpen.findMany({
+          orderBy: { createdAt: "desc" },
+          take: 12,
+          select: {
+            id: true,
+            username: true,
+            keenId: true,
+            rarity: true,
+            packId: true,
+            isNew: true,
+            spent: true,
+            createdAt: true,
+          },
+        }),
+        // Same definition as the player leaderboard: only what is obtainable
+        // now, so an out-of-season Halloween collection is not ranked in
+        // December on one screen and dropped on the other.
+        prisma.profileKeen.groupBy({
+          by: ["profileId"],
+          _count: { _all: true },
+          where: { keenId: { in: OBTAINABLE_KEEN_IDS } },
+        }),
+        prisma.profile.aggregate({ _sum: { coins: true } }),
+        prisma.profileKeen.aggregate({ _sum: { count: true } }),
+      ]);
+
+    // Read a few extra so removing shadowed accounts still leaves eight.
+    const ranked = [...grouped].sort((a, b) => b._count._all - a._count._all).slice(0, 20);
+    const profiles = await prisma.profile.findMany({
+      where: { id: { in: ranked.map((r) => r.profileId) } },
+      select: { id: true, username: true, role: true, shadowed: true },
+    });
+    const byId = new Map(profiles.map((p) => [p.id, p]));
+    const total = rarities.reduce((a, r) => a + r._count._all, 0) || 1;
+
+    return {
+      stats: {
+        opensToday,
+        packsToday: packOpens.length,
+        marketToday,
+        spentToday: spent._sum.spent ?? 0,
+        refundedToday: refunded._sum.refund ?? 0,
+        coinsHeld: coins._sum.coins ?? 0,
+        copies: copies._sum.count ?? 0,
+        collectors: grouped.length,
+      },
+      rarities: rarities
+        .map((r) => ({
+          rarity: r.rarity,
+          count: r._count._all,
+          percent: Math.round((r._count._all / total) * 100),
+        }))
+        .sort((a, b) => b.count - a.count),
+      recent: recent.map((r) => ({
+        id: r.id,
+        username: r.username,
+        keenId: r.keenId,
+        rarity: r.rarity,
+        packId: r.packId,
+        isNew: r.isNew,
+        spent: r.spent,
+        at: time(r.createdAt),
+      })),
+      top: ranked
+        .map((r) => {
+          const p = byId.get(r.profileId);
+          return {
+            username: p?.username ?? "—",
+            role: p?.role ?? "STUDENT",
+            count: r._count._all,
+            shadowed: p?.shadowed ?? false,
+          };
+        })
+        // Number the list after the hidden accounts are gone: numbering first
+        // left the visible list starting at #2 or #3.
+        .filter((r) => !r.shadowed && r.username !== "—")
+        .slice(0, 8)
+        .map((r, i) => ({ ...r, pos: i + 1 })),
+    };
+  } catch {
+    return null;
+  }
 }
 
 // ─── owner powers ────────────────────────────────────────────────────────
