@@ -63,6 +63,7 @@ model Profile {
   completions        AssignmentCompletion[]
   targetedAssignments Assignment[]
   ipHistory          ProfileIp[]
+  keens              ProfileKeen[]
 
   @@index([role])
 }
