@@ -10,8 +10,13 @@ import { usernameTaken } from "@/lib/username-lookup";
 import { blockedVisitor } from "@/lib/ip-block";
 
 export const dynamic = "force-dynamic";
-/** A DNS check plus the account and session must fit the 10 s Hobby limit. */
-export const maxDuration = 10;
+/**
+ * The worst case is a slow MX lookup (4 s) plus the account, profile and token
+ * grant (3 s), which does not fit 10 s. A kill in between would leave the auth
+ * user without a profile, so the route gets room to finish; Vercel allows this
+ * on the plan the app is on.
+ */
+export const maxDuration = 30;
 
 /**
  * Create the auth account and its profile from QuizKeen's own origin.

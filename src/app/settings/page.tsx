@@ -14,7 +14,7 @@ import { Settings, User, BarChart3, Key, Edit3, Save, Coins, Zap, Award, Palette
 const MESSAGES: Record<string, { text: string; ok: boolean }> = {
   taken: { text: "Användarnamnet är redan upptaget. Välj ett annat.", ok: false },
   badname: {
-    text: "Användarnamnet måste vara 3–24 tecken och får bara innehålla bokstäver, siffror, mellanslag, _ - . och '.",
+    text: "Användarnamnet måste vara 2–24 tecken och får bara innehålla bokstäver, siffror, mellanslag, _ - . och '.",
     ok: false,
   },
   nameerr: { text: "Kunde inte kontrollera namnet just nu. Försök igen om en stund.", ok: false },

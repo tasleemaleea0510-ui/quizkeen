@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { lookup } from "node:dns/promises";
 import { prisma } from "@/lib/prisma";
-import { hasServiceRoleKey } from "@/lib/supabaseAdmin";
+import { hasServiceRoleKey, supabaseAdmin } from "@/lib/supabaseAdmin";
 
 // Never cached: this endpoint exists to answer three questions in one request —
 // "is the live site up?", "which build is it?", and "can it reach what it needs?"
@@ -79,6 +79,12 @@ const HINTS: Record<string, string> = {
   TENANT: "Poolern hittar inte projektet härifrån. Kontrollera att DATABASE_URL är Supabase \"Session pooler\" och att servern kan nå *.supabase.co (DNS/utgående nätverk).",
   TIMEOUT: "Svarade inte inom 6 sekunder.",
   UND_ERR_CONNECT_TIMEOUT: "Anslutningen tog för lång tid.",
+  // A present key can still be the wrong key. These are Supabase's own codes
+  // for "the admin API refused it", and the fix is the same for all of them.
+  invalid_api_key: "SUPABASE_SERVICE_ROLE_KEY är fel — kopiera service_role-nyckeln från Supabase → Settings → API.",
+  bad_jwt: "SUPABASE_SERVICE_ROLE_KEY är fel eller utgången — kopiera service_role-nyckeln på nytt.",
+  no_authorization: "SUPABASE_SERVICE_ROLE_KEY saknas i den här tjänsten.",
+  "401": "Nyckeln avvisades — kontrollera SUPABASE_SERVICE_ROLE_KEY.",
 };
 
 /**
@@ -137,6 +143,10 @@ export async function GET(request: Request) {
   // few lookups, but it is the difference between "this host is wrong" and
   // "this machine has no working DNS at all".
   const survey = new URL(request.url).searchParams.get("dns") === "1";
+  // `?admin=1` asks the question the boolean below cannot: does the service key
+  // actually work? A key that is present but wrong makes every signup fail, and
+  // no other field here would show it. One tiny user page proves it.
+  const adminSurvey = new URL(request.url).searchParams.get("admin") === "1";
   const dns = survey
     ? Object.fromEntries(
         await Promise.all(
@@ -181,6 +191,13 @@ export async function GET(request: Request) {
         }),
   ]);
 
+  const serviceAuth = adminSurvey
+    ? await probe(async () => {
+        const { error } = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 1 });
+        if (error) throw error;
+      })
+    : null;
+
   return NextResponse.json({
     // `ok` means "the app and its database both answer", which is the question
     // someone checking a deploy actually has.
@@ -205,6 +222,14 @@ export async function GET(request: Request) {
     // Signup and unconfirmed-account recovery need the admin API. A boolean
     // only — the key itself never leaves the server.
     serviceKey: hasServiceRoleKey,
+    ...(serviceAuth
+      ? {
+          serviceAuth: serviceAuth.state,
+          serviceAuthCode: serviceAuth.code,
+          serviceAuthHint: serviceAuth.hint,
+          serviceAuthDetail: serviceAuth.detail,
+        }
+      : {}),
     supabaseHost: authEndpoint ?? null,
     supabaseDns: authDns,
     ...(dns ? { dns } : {}),

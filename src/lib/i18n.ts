@@ -753,7 +753,7 @@ const PAIRS: [string, string][] = [
   ["Användarnamnet har uppdaterats.", "Your username has been updated."],
   ["Användarnamnet måste vara 3–20 tecken: bokstäver, siffror eller _.", "The username must be 3–20 characters: letters, numbers or _."],
   ["Användarnamnet måste vara mellan 3 och 20 tecken.", "The username must be between 3 and 20 characters."],
-  ["Användarnamnet måste vara minst 3 tecken.", "The username must be at least 3 characters."],
+  ["Användarnamnet måste vara minst 2 tecken.", "The username must be at least 2 characters."],
   ["Användarnamnet är redan upptaget. Välj ett annat.", "That username is already taken. Pick another one."],
   ["Användarnamnet är upptaget — välj ett annat.", "That username is taken — pick another one."],
   ["Avbryt flervalsläge", "Cancel multiple-choice mode"],

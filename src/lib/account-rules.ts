@@ -10,7 +10,8 @@
  * letting people write their own name.
  */
 
-export const USERNAME_MIN = 3;
+// Two characters is a real name (李明, 김유); three refused them for no reason.
+export const USERNAME_MIN = 2;
 export const USERNAME_MAX = 24;
 
 /**

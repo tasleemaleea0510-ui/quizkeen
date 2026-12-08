@@ -264,7 +264,7 @@ export default function RegisterPage() {
               <div className="space-y-1.5">
                 <Input placeholder="Användarnamn" value={username} onChange={(e) => setUsername(e.target.value)} required />
                 <p className="text-[11px] leading-relaxed text-slate-500">
-                  3–24 tecken: bokstäver, siffror, mellanslag, _ - . och &apos;.
+                  2–24 tecken: bokstäver, siffror, mellanslag, _ - . och &apos;.
                 </p>
               </div>
               <Input type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} required />
