@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { lookup } from "node:dns/promises";
 import { prisma } from "@/lib/prisma";
+import { hasServiceRoleKey } from "@/lib/supabaseAdmin";
 
 // Never cached: this endpoint exists to answer three questions in one request —
 // "is the live site up?", "which build is it?", and "can it reach what it needs?"
@@ -201,6 +202,9 @@ export async function GET(request: Request) {
     authCode: auth.code,
     authHint: auth.hint,
     authDetail: auth.detail,
+    // Signup and unconfirmed-account recovery need the admin API. A boolean
+    // only — the key itself never leaves the server.
+    serviceKey: hasServiceRoleKey,
     supabaseHost: authEndpoint ?? null,
     supabaseDns: authDns,
     ...(dns ? { dns } : {}),

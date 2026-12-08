@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { normalizeColor } from "@/lib/moderation";
+import { normalizeUsername, passwordProblem, usernameProblem } from "@/lib/account-rules";
+import { usernameTaken } from "@/lib/username-lookup";
 
 export async function getMyUsername(): Promise<string> {
   const supabase = await createClient();
@@ -22,11 +24,18 @@ export async function updateUsername(formData: FormData) {
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  const username = (formData.get("username") as string)?.trim();
-  if (!username || username.length < 3) redirect("/settings?msg=short");
+  // The same rule as signup: a name the login form cannot reproduce is a name
+  // the person can never sign in with.
+  const username = normalizeUsername((formData.get("username") as string) || "");
+  if (usernameProblem(username)) redirect("/settings?msg=badname");
 
-  const existing = await prisma.profile.findUnique({ where: { username } });
-  if (existing && existing.id !== user.id) redirect("/settings?msg=taken");
+  let taken: boolean;
+  try {
+    taken = await usernameTaken(username, user.id);
+  } catch {
+    redirect("/settings?msg=nameerr");
+  }
+  if (taken) redirect("/settings?msg=taken");
 
   await prisma.profile.update({ where: { id: user.id }, data: { username } });
   redirect("/settings?msg=saved");
@@ -64,8 +73,9 @@ export async function updatePassword(formData: FormData) {
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  const password = formData.get("password") as string;
-  if (!password || password.length < 6) redirect("/settings?msg=passshort");
+  const password = (formData.get("password") as string) || "";
+  const problem = passwordProblem(password);
+  if (problem) redirect(`/settings?msg=${problem.includes("högst") ? "passlong" : "passshort"}`);
 
   const { error } = await supabaseAdmin.auth.admin.updateUserById(user.id, { password });
   if (error) redirect(`/settings?msg=passerr&err=${encodeURIComponent(error.message)}`);

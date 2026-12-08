@@ -13,10 +13,15 @@ import { Settings, User, BarChart3, Key, Edit3, Save, Coins, Zap, Award, Palette
 
 const MESSAGES: Record<string, { text: string; ok: boolean }> = {
   taken: { text: "Användarnamnet är redan upptaget. Välj ett annat.", ok: false },
-  short: { text: "Användarnamnet måste vara minst 3 tecken.", ok: false },
+  badname: {
+    text: "Användarnamnet måste vara 3–24 tecken och får bara innehålla bokstäver, siffror, mellanslag, _ - . och '.",
+    ok: false,
+  },
+  nameerr: { text: "Kunde inte kontrollera namnet just nu. Försök igen om en stund.", ok: false },
   saved: { text: "Användarnamnet har uppdaterats.", ok: true },
   passshort: { text: "Lösenordet måste vara minst 6 tecken.", ok: false },
   passsaved: { text: "Lösenordet har ändrats.", ok: true },
+  passlong: { text: "Lösenordet får vara högst 72 tecken.", ok: false },
   passerr: { text: "Kunde inte byta lösenord just nu. Försök igen om en stund.", ok: false },
   colorsaved: { text: "Din färg är sparad.", ok: true },
   colorcleared: { text: "Du använder rollens färg igen.", ok: true },
@@ -156,7 +161,14 @@ export default async function SettingsPage({
         </CardHeader>
         <CardContent>
           <form action={updateUsername} className="flex gap-2.5">
-            <Input name="username" defaultValue={profile.username} minLength={3} required className="max-w-xs" />
+            <Input
+              name="username"
+              defaultValue={profile.username}
+              minLength={3}
+              maxLength={24}
+              required
+              className="max-w-xs"
+            />
             <Button type="submit" className="gap-1.5 bg-indigo-600 hover:bg-indigo-500">
               <Save className="h-4 w-4" />
               <span>Spara</span>
@@ -174,7 +186,15 @@ export default async function SettingsPage({
         </CardHeader>
         <CardContent>
           <form action={updatePassword} className="flex gap-2.5">
-            <Input name="password" type="password" placeholder="Nytt lösenord (6+ tecken)" minLength={6} required className="max-w-xs" />
+            <Input
+              name="password"
+              type="password"
+              placeholder="Nytt lösenord (6+ tecken)"
+              minLength={6}
+              maxLength={72}
+              required
+              className="max-w-xs"
+            />
             <Button type="submit" className="bg-indigo-600 hover:bg-indigo-500">
               Uppdatera
             </Button>

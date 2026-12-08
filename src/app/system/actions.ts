@@ -5,6 +5,8 @@ import { prisma } from "@/lib/prisma";
 import { isBroadcastLive, readBroadcast } from "@/lib/broadcast";
 import { clientIp, resolveGeo, type Geo } from "@/lib/geo";
 import { blockForIp } from "@/lib/ip-block";
+import { normalizeUsername, usernameProblem } from "@/lib/account-rules";
+import { usernameTaken } from "@/lib/username-lookup";
 
 /** How long a resolved country is trusted before it is looked up again. */
 const GEO_TTL_MS = 6 * 60 * 60 * 1000;
@@ -199,10 +201,18 @@ export async function acceptRename(newName: string) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { ok: false, info: "Inte inloggad." };
-  const n = newName.trim();
-  if (n.length < 3 || n.length > 20) return { ok: false, info: "Användarnamnet måste vara mellan 3 och 20 tecken." };
-  const existing = await prisma.profile.findUnique({ where: { username: n } });
-  if (existing && existing.id !== user.id) return { ok: false, info: "Namnet är redan upptaget." };
+  // A rename has to land on a name signup and the login form both understand,
+  // or the person is renamed into an account they cannot sign in to.
+  const n = normalizeUsername(newName);
+  const problem = usernameProblem(n);
+  if (problem) return { ok: false, info: problem };
+  let taken: boolean;
+  try {
+    taken = await usernameTaken(n, user.id);
+  } catch {
+    return { ok: false, info: "Kunde inte kontrollera namnet just nu — försök igen." };
+  }
+  if (taken) return { ok: false, info: "Namnet är redan upptaget." };
   await prisma.profile.update({ where: { id: user.id }, data: { username: n, renameRequested: false } });
   return { ok: true, info: "Nytt namn har sparats!" };
 }

@@ -6,8 +6,8 @@ import { useSupabase } from "@/components/providers";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { createProfile, checkRegistration } from "./actions";
-import { authErrorSv } from "@/lib/auth-messages";
+import { signInWithName } from "@/app/login/actions";
+import { normalizeUsername, passwordProblem, usernameProblem } from "@/lib/account-rules";
 import { GraduationCap, School, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -17,9 +17,7 @@ type SignupResponse =
   | {
       ok: true;
       existing: false;
-      userId: string;
-      hasSession: boolean;
-      /** True when Supabase's mail was down and the account was confirmed directly. */
+      /** True when the account was confirmed without a confirmation mail. */
       noMail: boolean;
       session: { access_token: string; refresh_token: string } | null;
     }
@@ -31,41 +29,51 @@ export default function RegisterPage() {
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
   const [role, setRole] = useState<"STUDENT" | "TEACHER">("STUDENT");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
-  // Set once the account exists and the person is signed in, but the usual
-  // "check your email" screen would be a lie because no mail went out.
+  // Set once the account exists and the person is signed in. The "check your
+  // email" screen is skipped on the admin path, which sends no mail at all.
   const [ready, setReady] = useState<{ noMail: boolean } | null>(null);
 
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
+
+    // Cheap checks first: a name or password the server will refuse, or two
+    // different passwords, would each cost a round trip.
+    const nameIssue = usernameProblem(username);
+    if (nameIssue) {
+      setError(nameIssue);
+      return;
+    }
+    const passwordIssue = passwordProblem(password);
+    if (passwordIssue) {
+      setError(passwordIssue);
+      return;
+    }
+    if (password !== confirm) {
+      setError("Lösenorden matchar inte — skriv samma igen.");
+      return;
+    }
+
     setLoading(true);
     setError(null);
 
-    // Server-side gate first: a real email shape, a domain that can receive
-    // mail, and a free username. Nothing is created until it passes.
-    const gate = await checkRegistration(email, username).catch(() => null);
-    if (!gate) {
-      setError("Kunde inte nå servern — försök igen.");
-      setLoading(false);
-      return;
-    }
-    if (!gate.ok) {
-      setError(gate.error);
-      setLoading(false);
-      return;
-    }
-
-    // The account is created by our own route, not by the browser calling
-    // supabase.co. A school network or a gateway hiccup used to turn the whole
-    // signup into "HTTP 504" before anything was made; the route retries once
-    // and answers in Swedish.
+    // The account is created and validated by our own route, not by the browser
+    // calling supabase.co. A school network or a gateway hiccup used to turn
+    // the whole signup into "HTTP 504" before anything was made; the route
+    // checks the address, the name and the password and answers in Swedish.
     const res = await fetch("/api/auth/signup", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
+      body: JSON.stringify({
+        email: email.trim().toLowerCase(),
+        password,
+        username: normalizeUsername(username),
+        role,
+      }),
     }).catch(() => null);
     const signup = res ? ((await res.json().catch(() => null)) as SignupResponse | null) : null;
     if (!res || !signup) {
@@ -84,39 +92,32 @@ export default function RegisterPage() {
       return;
     }
 
-    // Only possible if email confirmation is switched off; the route hands back
-    // the session it got, and the browser adopts it.
-    if (signup.session) await supabase.auth.setSession(signup.session).catch(() => {});
-
-    const made = await createProfile(signup.userId, username, role, email).catch(() => null);
-    if (!made) {
-      setError("Kunde inte skapa profilen — försök igen.");
-      setLoading(false);
-      return;
-    }
-    if (!made.ok) {
-      // createProfile removes the half-made account again, so drop the
-      // session too and let them correct the form.
-      await supabase.auth.signOut().catch(() => {});
-      setError(made.error);
-      setLoading(false);
-      return;
-    }
-
+    // The route creates the auth account and the profile in one request, then
+    // hands back a session. Adopt it; only if that is missing ask the server to
+    // sign in (calling supabase.co from the browser is what school networks
+    // break).
     if (signup.session) {
+      const { error: sessionError } = await supabase.auth.setSession(signup.session);
+      if (sessionError) {
+        setError("Kontot skapades men inloggningen kunde inte sparas — gå till inloggningen och logga in.");
+        setLoading(false);
+        return;
+      }
       setReady({ noMail: signup.noMail });
       setLoading(false);
       return;
     }
 
-    // The route had to confirm the account itself because Supabase could not
-    // send the mail. Sign in with what was typed and go straight in.
     if (signup.noMail) {
-      const attempt = await supabase.auth
-        .signInWithPassword({ email: email.trim().toLowerCase(), password })
-        .catch(() => null);
-      if (!attempt || attempt.error) {
-        setError(authErrorSv(attempt?.error?.message || ""));
+      const attempt = await signInWithName(email.trim().toLowerCase(), password);
+      if (!attempt.ok) {
+        setError(attempt.message);
+        setLoading(false);
+        return;
+      }
+      const { error: sessionError } = await supabase.auth.setSession(attempt.session);
+      if (sessionError) {
+        setError("Kontot skapades men inloggningen kunde inte sparas — gå till inloggningen och logga in.");
         setLoading(false);
         return;
       }
@@ -141,12 +142,11 @@ export default function RegisterPage() {
           </CardHeader>
           <CardContent className="space-y-3 text-sm text-slate-300">
             <p>
-              Du är inloggad som <b className="text-white" data-no-translate>{username}</b>.
+              Du är inloggad som <b className="text-white" data-no-translate>{normalizeUsername(username)}</b>.
             </p>
             {ready.noMail && (
-              <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-200">
-                Vi kunde inte skicka bekräftelsemejlet just nu, så kontot aktiverades direkt i stället. Inget mer
-                behövs — du kan börja spela med en gång.
+              <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs leading-relaxed text-emerald-200">
+                Inget bekräftelsemejl behövs — kontot är aktiverat direkt. Du kan börja spela med en gång.
               </p>
             )}
             <Button
@@ -261,9 +261,33 @@ export default function RegisterPage() {
             <p className="mt-1 text-xs text-slate-400">Inget kort, ingen kostnad — bara att köra.</p>
 
             <form onSubmit={handleRegister} className="mt-5 space-y-3.5">
-              <Input placeholder="Användarnamn" value={username} onChange={(e) => setUsername(e.target.value)} required />
+              <div className="space-y-1.5">
+                <Input placeholder="Användarnamn" value={username} onChange={(e) => setUsername(e.target.value)} required />
+                <p className="text-[11px] leading-relaxed text-slate-500">
+                  3–24 tecken: bokstäver, siffror, mellanslag, _ - . och &apos;.
+                </p>
+              </div>
               <Input type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-              <Input type="password" placeholder="Lösenord (6+ tecken)" value={password} onChange={(e) => setPassword(e.target.value)} required />
+              <Input
+                type="password"
+                placeholder="Lösenord (minst 6 tecken)"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                minLength={6}
+                maxLength={72}
+                autoComplete="new-password"
+              />
+              <Input
+                type="password"
+                placeholder="Upprepa lösenordet"
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+                required
+                minLength={6}
+                maxLength={72}
+                autoComplete="new-password"
+              />
               <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/5 bg-white/[0.02] p-1.5">
                 {(["STUDENT", "TEACHER"] as const).map((r) => {
                   const Icon = r === "STUDENT" ? GraduationCap : School;

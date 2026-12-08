@@ -10,9 +10,12 @@ import { promises as dns } from "node:dns";
  *
  * What this can never do is prove that a particular *mailbox* exists. Nobody can:
  * Gmail (like every large provider) refuses SMTP lookups, so `aaa@gmail.com`
- * looks exactly as valid as `yourname@gmail.com`. The only real proof is the
- * confirmation mail — the link goes to a mailbox that has to exist for anyone to
- * click it. That is why email confirmation must stay switched on in Supabase.
+ * looks exactly as valid as `yourname@gmail.com`. A confirmation mail would be
+ * proof, but Supabase's shared mailer is rate-limited and its confirmations
+ * mostly never arrive, which left accounts unable to sign in. Signup therefore
+ * confirms accounts directly and relies on this check as the gate; see
+ * app/api/auth/signup/route.ts. The check is still the right one to keep if a
+ * real SMTP provider ever makes confirmation practical again.
  *
  * Deliberate decisions:
  *  - A provider's own domain is the only one that has its mailboxes. `www.gmail.com`
@@ -20,8 +23,8 @@ import { promises as dns } from "node:dns";
  *    how `AAA@WWW.gmail.com` slipped through, so subdomains of known providers are
  *    rejected outright.
  *  - An MX record is required. RFC 5321 still allows mail to fall back to the
- *    address record, but no real mail server accepts that, so a zero-MX domain can
- *    only ever produce an account whose confirmation mail bounces.
+ *    address record, but no real mail server accepts that, so a zero-MX domain
+ *    can only ever be an address nobody can be reached at.
  *  - A domain one typo away from a big provider (`gnail.com`, `gmial.com`) is
  *    reported as a typo rather than quietly accepted.
  *  - A DNS failure we can't interpret — timeout, SERVFAIL — is NOT treated as
@@ -155,10 +158,13 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 
 type Probe = true | false | "unknown";
 
-async function probe(fn: (domain: string) => Promise<unknown>, domain: string): Promise<Probe> {
+async function probeMx(domain: string): Promise<Probe> {
   try {
-    const res = await withTimeout(fn(domain), 4000);
-    return Array.isArray(res) && res.length > 0;
+    const res = await withTimeout(dns.resolveMx(domain), 4000);
+    // RFC 7505: a single record with an empty exchange ("0 .") is a null MX —
+    // the domain explicitly says it accepts no mail. `example.com` is one, and
+    // counting the record as an answer let it through.
+    return Array.isArray(res) && res.some((record) => record.exchange && record.exchange !== ".");
   } catch (e: any) {
     const code = e?.code;
     // "we couldn't reach a verdict" — don't punish the person signing up.
@@ -178,8 +184,8 @@ export async function domainCanReceiveMail(domain: string): Promise<boolean> {
   if (hit && Date.now() - hit.at < TTL_MS) return hit.ok;
 
   // MX or nothing: a domain whose only record is an address record cannot take
-  // the confirmation mail, so admitting it just creates a dead account.
-  const mx = await probe(dns.resolveMx, key);
+  // mail, and a null MX says so explicitly.
+  const mx = await probeMx(key);
   const ok = mx !== false; // "unknown" fails open, see the note at the top
 
   dnsCache.set(key, { ok, at: Date.now() });
@@ -206,5 +212,20 @@ export async function checkEmail(raw: string): Promise<EmailVerdict> {
   return { ok: true, email };
 }
 
-/** Usernames: 3–20 characters, letters (Swedish ones too), digits or _. */
-export const USERNAME_RE = /^[A-Za-zÅÄÖåäö0-9_]{3,20}$/;
+/**
+ * The Swedish sentence for a failed email check. Both the form's pre-check and
+ * the signup route use it, so the same address gets the same explanation.
+ */
+export function emailProblemText(raw: string, verdict: Extract<EmailVerdict, { ok: false }>): string {
+  const domain = normalizeEmail(raw).split("@")[1] || "";
+  if (verdict.reason === "syntax") {
+    return "E-postadressen ser inte ut som en riktig adress. Skriv t.ex. namn@exempel.se.";
+  }
+  if (verdict.reason === "provider") {
+    return `"${domain}" är en webbadress, inte en e-postdomän. Adressen hos ${verdict.provider} är bara namn@${verdict.provider} — inget före eller efter.`;
+  }
+  if (verdict.reason === "typo") {
+    return `Domänen ser ut som ett stavfel — menade du @${verdict.suggest}?`;
+  }
+  return `Domänen "${domain}" kan inte ta emot e-post. Använd en adress du verkligen har.`;
+}
