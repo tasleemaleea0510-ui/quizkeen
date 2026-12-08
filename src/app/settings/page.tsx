@@ -164,7 +164,7 @@ export default async function SettingsPage({
             <Input
               name="username"
               defaultValue={profile.username}
-              minLength={3}
+              minLength={2}
               maxLength={24}
               required
               className="max-w-xs"

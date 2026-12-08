@@ -85,6 +85,7 @@ const HINTS: Record<string, string> = {
   bad_jwt: "SUPABASE_SERVICE_ROLE_KEY är fel eller utgången — kopiera service_role-nyckeln på nytt.",
   no_authorization: "SUPABASE_SERVICE_ROLE_KEY saknas i den här tjänsten.",
   "401": "Nyckeln avvisades — kontrollera SUPABASE_SERVICE_ROLE_KEY.",
+  "403": "Nyckeln saknar behörighet — använd service_role-nyckeln, inte den publishable.",
 };
 
 /**
@@ -108,8 +109,11 @@ async function probe(run: () => Promise<unknown>, timeoutMs = 6000): Promise<Pro
     return { state: "ok", code: null, hint: null, detail: null };
   } catch (e: any) {
     // Prisma puts its own code on `errorCode` (P1001), plain sockets on `code`
-    // (ENOTFOUND), and fetch buries the real cause one level down.
-    const raw = e?.errorCode ?? e?.code ?? e?.cause?.code ?? e?.cause?.errno ?? e?.name ?? null;
+    // (ENOTFOUND), and fetch buries the real cause one level down. Supabase's
+    // AuthApiError has neither: it carries an HTTP `status` (401 for a wrong
+    // service key) and a useless name, so the status is read before the name.
+    const status = typeof e?.status === "number" ? String(e.status) : null;
+    const raw = e?.errorCode ?? e?.code ?? e?.cause?.code ?? e?.cause?.errno ?? status ?? e?.name ?? null;
     const message = String(e?.message ?? e?.cause?.message ?? "");
     // Supabase's pooler says this when the hostname is in a different region
     // than the project. It is a configuration error, not an outage, so it gets
