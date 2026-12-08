@@ -28,6 +28,7 @@ import {
   type StaffRole,
 } from "@/lib/moderation";
 import { ROLE_THEME } from "@/lib/roles";
+import CodesEditor from "@/components/codes-editor";
 import { countryName, flagFor } from "@/lib/geo";
 import NameColorPicker from "@/components/name-color-picker";
 import { cn } from "@/lib/utils";
@@ -55,6 +56,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Key,
 } from "lucide-react";
 
 type Info = { text: string; ok: boolean } | null;
@@ -109,7 +111,10 @@ export default function StaffPanel({
   const [busy, setBusy] = useState<string | null>(null);
   // Alt clusters open first: "two accounts, one connection" is the question
   // staff come here to answer, and the player list is one tap away.
-  const [tab, setTab] = useState<"alts" | "players">("alts");
+  const [tab, setTab] = useState<"alts" | "players" | "codes">("alts");
+  // The codes editor mounts on first open and then stays mounted (hidden), so a
+  // half-typed set of codes survives a look at the player list.
+  const [codesOpened, setCodesOpened] = useState(false);
 
   // Per-target drafts. They live here (not inside the row) so collapsing a row
   // never eats a half-written reason.
@@ -191,8 +196,7 @@ export default function StaffPanel({
       </button>
       )}
 
-      {open && (
-        <div className="fixed inset-0 z-[120] flex justify-end">
+      <div className={cn("fixed inset-0 z-[120] flex justify-end", !open && "hidden")}>
           <button
             aria-label="Stäng moderering"
             onClick={() => setOpen(false)}
@@ -261,19 +265,34 @@ export default function StaffPanel({
               <TabButton active={tab === "players"} onClick={() => setTab("players")} icon={ShieldCheck}>
                 Spelare
               </TabButton>
+              {staffRole === "OWNER" && (
+                <TabButton
+                  active={tab === "codes"}
+                  onClick={() => {
+                    setInfo(null);
+                    setCodesOpened(true);
+                    setTab("codes");
+                  }}
+                  icon={Key}
+                >
+                  Koder
+                </TabButton>
+              )}
             </div>
 
-            <div className="border-b border-white/5 px-4 py-2.5">
-              <label className="flex items-center gap-2 rounded-xl border border-white/10 bg-slate-900/70 px-3 py-2 focus-within:border-indigo-400/60">
-                <Search className="h-3.5 w-3.5 text-slate-500" />
-                <input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Sök spelare eller IP…"
-                  className="w-full bg-transparent text-sm text-white placeholder:text-slate-500 focus:outline-none"
-                />
-              </label>
-            </div>
+            {tab !== "codes" && (
+              <div className="border-b border-white/5 px-4 py-2.5">
+                <label className="flex items-center gap-2 rounded-xl border border-white/10 bg-slate-900/70 px-3 py-2 focus-within:border-indigo-400/60">
+                  <Search className="h-3.5 w-3.5 text-slate-500" />
+                  <input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Sök spelare eller IP…"
+                    className="w-full bg-transparent text-sm text-white placeholder:text-slate-500 focus:outline-none"
+                  />
+                </label>
+              </div>
+            )}
 
             {info && (
               <div
@@ -296,7 +315,7 @@ export default function StaffPanel({
             <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3">
               {loading && !data && (
                 <p className="flex items-center justify-center gap-2 py-10 text-sm text-slate-400">
-                  <Loader2 className="h-4 w-4 animate-spin" /> Hämtar spelare…
+                  <Loader2 className="h-4 w-4 animate-spin" /> {tab === "codes" ? "Hämtar…" : "Hämtar spelare…"}
                 </p>
               )}
               {tab === "alts" && data && (
@@ -309,6 +328,12 @@ export default function StaffPanel({
                     setExpanded(id);
                   }}
                 />
+              )}
+
+              {codesOpened && staffRole === "OWNER" && (
+                <div className={tab === "codes" ? "" : "hidden"}>
+                  <CodesEditor active={open && tab === "codes"} />
+                </div>
               )}
 
               {tab === "players" && !loading && data && players.length === 0 && (
@@ -342,15 +367,14 @@ export default function StaffPanel({
 
             <footer className="border-t border-white/10 px-4 py-2 text-[10px] leading-relaxed text-slate-500">
               {staffRole === "OWNER"
-                ? "Du kan banna för alltid, ge mynt utan dagstak och använda ägarreglagen."
+                ? "Du kan banna för alltid, ge mynt utan dagstak, använda ägarreglagen och byta Command-koderna under fliken Koder."
                 : staffRole === "ADMIN"
                   ? `Bannlys i max 1 dygn, ge max ${ADMIN_COIN_DAILY_CAP} mynt per person och dag, och ta gåvan (${OWNER_GIFT_COINS} mynt) varannan timme — även till dig själv.`
                   : "Säkerhet: varna, bannlys i max 1 timme och tysta chatten i max 1 timme."}{" "}
               Full IP syns för personal — ägarens egen uppkoppling är alltid dold. Allt loggas.
             </footer>
           </section>
-        </div>
-      )}
+      </div>
     </>
   );
 }

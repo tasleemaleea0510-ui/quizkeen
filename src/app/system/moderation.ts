@@ -10,8 +10,8 @@
  * it against lib/moderation.ts before touching a row.
  */
 
-import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
+import { staffSession } from "@/lib/staff-session";
 import { levelFor } from "@/lib/levels";
 import { flagFor, countryName } from "@/lib/geo";
 import {
@@ -29,7 +29,6 @@ import {
   canModerate,
   humanRemaining,
   canUseOwnerSwitch,
-  isStaffRole,
   maxBanMinutes,
   maxMuteMinutes,
   normalizeColor,
@@ -41,24 +40,6 @@ const GENERIC = "Något gick fel. Försök igen.";
 const ONLINE_MS = 90_000;
 
 type Result = { ok: boolean; info: string };
-
-async function staffSession(): Promise<Actor | null> {
-  try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) return null;
-    const p = await prisma.profile.findUnique({
-      where: { id: user.id },
-      select: { id: true, username: true, role: true },
-    });
-    if (!p || !isStaffRole(p.role)) return null;
-    return { id: p.id, username: p.username, role: p.role as StaffRole };
-  } catch {
-    return null;
-  }
-}
 
 async function log(actor: Actor, action: string) {
   await prisma.activity.create({ data: { username: `[${actor.role}]`, action } }).catch(() => {});

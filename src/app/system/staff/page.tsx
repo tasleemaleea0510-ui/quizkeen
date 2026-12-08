@@ -59,6 +59,9 @@ export default async function StaffPage() {
           <li className="surface-flat p-3">Tysta chatten i 5–60 minuter</li>
           <li className="surface-flat p-3">Ge mynt inom din dagliga budget</li>
           <li className="surface-flat p-3">Hemlig anteckning som bara personal ser</li>
+          {profile.role === "OWNER" && (
+            <li className="surface-flat p-3">Byt Command-koderna (fliken Koder i panelen)</li>
+          )}
         </ul>
       </div>
 
